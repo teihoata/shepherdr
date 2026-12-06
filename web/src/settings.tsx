@@ -515,7 +515,7 @@ function Machines({ snap }: { snap: Snapshot }) {
 }
 
 /** The agents whose plan usage Shepherdr doesn't read, with where to see it ("Open Codex and run /status"). */
-const USAGE_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex' }
+const USAGE_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' }
 function noUsageOf(limits: Snapshot['machines'][number]['limits']): [string, string][] {
   return Object.entries(limits ?? {}).filter(([, l]) => l?.state === 'no-access').map(([k, l]) => [USAGE_NAMES[k] ?? k, l.why ?? ''])
 }

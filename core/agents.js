@@ -2,7 +2,8 @@
 // rules both the window's model menu (lib/agent.js, mods/chat-models) and the web app's use. Reading an agent's own
 // settings and restarting it run where each side runs commands (lib/agent.js, service/agents.ts).
 // Shared core: the source is core/agents.js; bin/sync-shared copies it into the mods in lib/COPIES.
-export const NAMES = { claude: "Claude Code", codex: "Codex" };
+export const ALL_AGENTS = ["claude", "codex", "agy", "opencode"];
+export const NAMES = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode" };
 
 // Claude Code's current models, as its /model menu offers them. `id` is what --model gets;
 // `match` the names a running agent may report for it.
@@ -27,21 +28,72 @@ const CODEX_MODELS = [
   { id: "gpt-6-sol", label: "GPT-6 Sol", efforts: CODEX_EFFORTS, fast: true },
   { id: "gpt-6-luna", label: "GPT-6 Luna", efforts: [...CODEX_EFFORTS, "max"], fast: true },
 ];
+const AGY_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const AGY_MODELS = [
+  { id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)", efforts: AGY_EFFORTS },
+  { id: "gemini-4-neon-xhigh", name: "Gemini 4 Neon (XHigh)", efforts: AGY_EFFORTS },
+  { id: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)", efforts: AGY_EFFORTS },
+  { id: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)", efforts: AGY_EFFORTS },
+  { id: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)", efforts: AGY_EFFORTS },
+  { id: "gemini-4-carbon-medium", name: "Gemini 4 Carbon (Medium)", efforts: AGY_EFFORTS },
+  { id: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)", efforts: AGY_EFFORTS },
+  { id: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)", efforts: AGY_EFFORTS },
+  { id: "gemini-4-hydrogen-xhigh", name: "Gemini 4 Hydrogen (XHigh)", efforts: AGY_EFFORTS },
+  { id: "gemini-4-hydrogen-medium", name: "Gemini 4 Hydrogen (Medium)", efforts: AGY_EFFORTS },
+  { id: "gemini-4-hydrogen-low", name: "Gemini 4 Hydrogen (Low)", efforts: AGY_EFFORTS },
+  { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", efforts: AGY_EFFORTS },
+  { id: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)", efforts: AGY_EFFORTS },
+  { id: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)", efforts: AGY_EFFORTS },
+  { id: "claude-opus-5-5-high", name: "Claude Opus 5.5 (High)", efforts: AGY_EFFORTS },
+  { id: "claude-opus-5-5-medium", name: "Claude Opus 5.5 (Medium)", efforts: AGY_EFFORTS },
+  { id: "claude-opus-5-5-low", name: "Claude Opus 5.5 (Low)", efforts: AGY_EFFORTS },
+  { id: "claude-sonnet-5-5-high", name: "Claude Sonnet 5.5 (High)", efforts: AGY_EFFORTS },
+  { id: "claude-sonnet-5-5-medium", name: "Claude Sonnet 5.5 (Medium)", efforts: AGY_EFFORTS },
+  { id: "claude-sonnet-5-5-low", name: "Claude Sonnet 5.5 (Low)", efforts: AGY_EFFORTS },
+];
+const OPENCODE_MODELS = [
+  { id: "opencode-go/claude-haiku-5-5", name: "Claude Haiku 5.5 (OpenCode Go)" },
+  { id: "opencode-go/gemini-4-argon", name: "Gemini 4 Argon (OpenCode Go)" },
+  { id: "opencode-go/gpt-6-luna", name: "GPT-6 Luna (OpenCode Go)" },
+  { id: "opencode-go/deepseek-v4-pro", name: "DeepSeek V4 Pro (OpenCode Go)" },
+  { id: "opencode-go/kimi-k3.1-pro", name: "Kimi K3.1 Pro (OpenCode Go)" },
+  { id: "opencode-go/glm-5.4", name: "GLM 5.4 (OpenCode Go)" },
+  { id: "opencode-go/qwen4-max", name: "Qwen 4 Max (OpenCode Go)" },
+  { id: "opencode-go/iceman-contributor-free", name: "Iceman Contributor Free (OpenCode Go)" },
+  { id: "opencode/big-pickle", name: "Big Pickle (OpenCode)" },
+  { id: "opencode/deepseek-v4.1-flash-free", name: "DeepSeek V4.1 Flash Free" },
+  { id: "opencode/flint-40b-free", name: "Flint 40B Free" },
+  { id: "opencode/hy4-flash-free", name: "HY4 Flash Free" },
+  { id: "opencode/iceman-free", name: "Iceman Free" },
+  { id: "opencode/mimo-v2.6-flash-free", name: "MiMo V2.6 Flash Free" },
+  { id: "opencode/nemotron-3.5-lightning-free", name: "Nemotron 3.5 Lightning Free" },
+  { id: "opencode/nemotron-3.5-super-vl-free", name: "Nemotron 3.5 Super VL Free" },
+  { id: "opencode/seaglass-alpha-free", name: "Seaglass Alpha Free" },
+  { id: "opencode/subq-savant-1.4-free", name: "SubQ Savant 1.4 Free" },
+  { id: "opencode/tidepool-alpha-free", name: "Tidepool Alpha Free" },
+  { id: "opencode/tinsel-alpha-free", name: "Tinsel Alpha Free" },
+];
 // Permission modes as each CLI has them (Claude: --permission-mode, or
 // --dangerously-skip-permissions for full access; Codex: its sandbox and approvals, and Approve for me: its own
-// automatic review answers what it would ask, #1464).
+// automatic review answers what it would ask, #1464; Antigravity: --mode or --dangerously-skip-permissions;
+// OpenCode: --auto or --agent plan).
 const PERMS = {
   claude: [{ id: "manual", label: "Ask" }, { id: "auto", label: "Auto" }, { id: "acceptEdits", label: "Accept edits" },
     { id: "plan", label: "Plan" }, { id: "bypassPermissions", label: "Full access" }],
   codex: [{ id: "read-only", label: "Read only" }, { id: "auto", label: "Auto" },
     { id: "approve", label: "Approve for me" }, { id: "full", label: "Full access" }],
+  agy: [{ id: "manual", label: "Ask" }, { id: "auto", label: "Auto" }, { id: "accept-edits", label: "Accept edits" },
+    { id: "plan", label: "Plan" }, { id: "bypassPermissions", label: "Full access" }],
+  opencode: [{ id: "manual", label: "Ask" }, { id: "auto", label: "Auto" }, { id: "plan", label: "Plan" }],
 };
 // A permission mode carried to the other agent when the agent is switched: its nearest mode there (auto stays auto,
 // full access stays full access, Claude's accept edits is Codex's auto, plan and read only swap), else that agent's
 // default (Claude's ask has no Codex match). Never silently drops auto to ask on a round trip (#758).
 const PERM_ACROSS = {
-  claude: { "read-only": "plan", auto: "auto", approve: "auto", full: "bypassPermissions" },
-  codex: { plan: "read-only", auto: "auto", acceptEdits: "auto", bypassPermissions: "full" },
+  claude: { "read-only": "plan", auto: "auto", approve: "auto", "accept-edits": "acceptEdits", full: "bypassPermissions" },
+  codex: { plan: "read-only", auto: "auto", acceptEdits: "auto", "accept-edits": "auto", bypassPermissions: "full" },
+  agy: { "read-only": "plan", auto: "auto", approve: "auto", acceptEdits: "accept-edits", full: "bypassPermissions" },
+  opencode: { "read-only": "plan", plan: "plan", auto: "auto", approve: "auto", acceptEdits: "auto", "accept-edits": "auto", bypassPermissions: "auto", full: "auto" },
 };
 export function permAcross(perm, agent, permDefault) {
   return PERM_ACROSS[agent]?.[perm] ?? (PERMS[agent]?.some((p) => p.id === perm) ? perm : null) ?? permDefault?.[agent] ?? null;
@@ -78,12 +130,25 @@ function overrides(argv) {
   return out;
 }
 
-// The agent's own settings on its machine: Claude's settings.json and Codex's config.toml. Read once per agent
-// process.
+// The agent's own settings on its machine: Claude's settings.json, Codex's config.toml, Antigravity's settings.json
+// and OpenCode's opencode.json / model list. Read once per agent process.
 export const DEFAULTS = `
+PATH="\${PATH:+$PATH:}$HOME/.local/bin:$HOME/.opencode/bin:/opt/homebrew/bin:/usr/local/bin"; export PATH
 if [ "$1" = claude ]; then
   f="$HOME/.claude/settings.json"
   command -v jq >/dev/null && [ -f "$f" ] && jq -r '"model\\t\\(.model // "")", "effort\\t\\(.effortLevel // "")", "fast\\t\\(if .fastMode == true then "on" else "" end)", "per\\t\\(.modelSettings // {} | with_entries(.value |= (.effortLevel // null)) | tojson)", "mode\\t\\(.permissions.defaultMode // "")"' "$f" 2>/dev/null
+elif [ "$1" = agy ]; then
+  f="$HOME/.gemini/antigravity-cli/settings.json"
+  command -v jq >/dev/null && [ -f "$f" ] && jq -r '"model\\t\\(.model // "")", "effort\\t\\(.effort // "")", "mode\\t\\(.mode // .permissions.defaultMode // "")"' "$f" 2>/dev/null
+  if command -v agy >/dev/null 2>&1; then
+    agy models </dev/null 2>/dev/null | head -n 500 | while IFS= read -r m; do [ -n "$m" ] && printf 'models\\t%s\\n' "$m"; done
+  fi
+elif [ "$1" = opencode ]; then
+  f="$HOME/.config/opencode/opencode.json"
+  command -v jq >/dev/null && [ -f "$f" ] && jq -r '"model\\t\\(.model // "")", "mode\\t\\(.agent // "")"' "$f" 2>/dev/null
+  if command -v opencode >/dev/null 2>&1; then
+    opencode models </dev/null 2>/dev/null | head -n 500 | while IFS= read -r m; do [ -n "$m" ] && printf 'models\\t%s\\n' "$m"; done
+  fi
 else
   d="$CODEX_HOME"
   [ -n "$d" ] || d="$HOME/.codex"
@@ -101,15 +166,38 @@ function parsePer(text) {
 // The agent's own settings, from DEFAULTS' output on its machine.
 export function parseDefaults(kind, stdout) {
   const out = {};
+  const listed = [];
   for (const line of (stdout ?? "").split("\n")) {
     const t = line.indexOf("\t");
-    if (t > 0) out[line.slice(0, t)] = line.slice(t + 1);
+    if (t > 0) {
+      const k = line.slice(0, t), v = line.slice(t + 1);
+      if (k === "models" && v) listed.push(v);
+      else out[k] = v;
+    }
+  }
+  if (kind === "claude") {
+    return { model: out.model || null, effort: out.effort || null, fast: Boolean(out.fast), per: parsePer(out.per), mode: out.mode || null };
+  }
+  if (kind === "agy") {
+    const models = listed.length
+      ? listed.map((row) => {
+          const tab = row.indexOf("\t");
+          const id = (tab > 0 ? row.slice(0, tab) : row).trim();
+          const name = (tab > 0 ? row.slice(tab + 1) : id).trim() || id;
+          return { id, name, efforts: AGY_EFFORTS, defaultEffort: null, fast: false };
+        }).filter((m) => m.id)
+      : AGY_MODELS.map((m) => ({ ...m, defaultEffort: null, fast: false }));
+    return { model: out.model || null, effort: out.effort || null, fast: false, mode: out.mode || null, models };
+  }
+  if (kind === "opencode") {
+    const models = listed.length
+      ? listed.map((id) => ({ id, name: id, efforts: [], defaultEffort: null, fast: false }))
+      : OPENCODE_MODELS.map((m) => ({ ...m, efforts: [], defaultEffort: null, fast: false }));
+    return { model: out.model || null, effort: null, fast: false, mode: out.mode === "plan" ? "plan" : null, models };
   }
   const models = kind === "codex" ? CODEX_MODELS.map((m) => ({ ...m, ultrafast: Boolean(m.ultrafast), defaultEffort: null })) : null;
-  return kind === "claude"
-    ? { model: out.model || null, effort: out.effort || null, fast: Boolean(out.fast), per: parsePer(out.per), mode: out.mode || null }
-    : { model: out.model || null, effort: out.model_reasoning_effort || null, fast: speedOf(out.service_tier),
-      sandbox: out.sandbox_mode || null, approval: out.approval_policy || null, models };
+  return { model: out.model || null, effort: out.model_reasoning_effort || null, fast: speedOf(out.service_tier),
+    sandbox: out.sandbox_mode || null, approval: out.approval_policy || null, models };
 }
 
 // What the agent runs on now: { agent, model, effort, fast, used, window, alias }.
@@ -130,6 +218,22 @@ export function current(kind, argv, meta, dflt) {
     const perm = meta.perm ?? (argv.includes("--dangerously-skip-permissions") ? "bypassPermissions" : flag(argv, "--permission-mode") ?? dflt.mode ?? "manual");
     return { agent: "claude", model: meta.model ?? alias, alias, effort: meta.effort ?? flag(argv, "--effort") ?? per ?? dflt.effort,
       fast: Boolean(fast), perm: perm === "default" ? "manual" : perm, used: meta.used ?? null, window: meta.window ?? (big ? 1000000 : 200000) };
+  }
+  if (kind === "agy") {
+    const model = meta.model ?? flag(argv, "--model") ?? dflt.model;
+    const pool = dflt.models?.length ? dflt.models : AGY_MODELS;
+    const found = pool.find((m) => m.id === model || m.name === model);
+    const perm = meta.perm ?? (argv.includes("--dangerously-skip-permissions") ? "bypassPermissions" : flag(argv, "--mode") ?? dflt.mode ?? "manual");
+    return { agent: "agy", model: found?.id ?? model, label: found?.name ?? null,
+      effort: meta.effort ?? flag(argv, "--effort") ?? dflt.effort, fast: false,
+      perm: perm === "default" ? "manual" : perm, used: meta.used ?? null, window: meta.window ?? 1000000 };
+  }
+  if (kind === "opencode") {
+    const model = meta.model ?? flag(argv, "-m", "--model") ?? dflt.model;
+    const agentMode = flag(argv, "--agent");
+    const perm = meta.perm ?? (argv.includes("--auto") ? "auto" : agentMode === "plan" ? "plan" : dflt.mode ?? "manual");
+    return { agent: "opencode", model, label: dflt.models?.find((m) => m.id === model)?.name ?? null,
+      effort: null, fast: false, perm, used: meta.used ?? null, window: meta.window ?? null };
   }
   const o = overrides(argv);
   const tier = o.service_tier;
@@ -167,7 +271,7 @@ export const CHOICE_KEY = "coordinator.choice";
 // A space's choice as { agent, model, effort, fast, perm }, or null when none (or none that names an agent) is kept.
 export function choiceOf(all, space) {
   const c = space && all && typeof all === "object" ? all[space] : null;
-  if (!c || (c.agent !== "claude" && c.agent !== "codex")) return null;
+  if (!c || !ALL_AGENTS.includes(c.agent)) return null;
   return { agent: c.agent, model: c.model ?? null, effort: c.effort ?? null, fast: c.fast === "ultrafast" ? "ultrafast" : Boolean(c.fast), perm: c.perm ?? null };
 }
 export const sameChoice = (a, b) => JSON.stringify(choiceOf({ x: a }, "x")) === JSON.stringify(choiceOf({ x: b }, "x"));
@@ -215,6 +319,24 @@ export function menuFor(agent, dflt, current = null) {
     }
     return { name: NAMES.claude, perms: PERMS.claude, models };
   }
+  if (agent === "agy") {
+    const src = dflt?.models?.length ? dflt.models : AGY_MODELS;
+    const models = src.map((m) => ({
+      id: m.id, name: m.name ?? m.id, efforts: m.efforts ?? AGY_EFFORTS, defaultEffort: dflt?.effort ?? null, fast: false,
+    }));
+    if (current && !models.some((m) => m.id === current)) {
+      models.unshift({ id: current, name: current, efforts: AGY_EFFORTS, defaultEffort: dflt?.effort ?? null, fast: false });
+    }
+    return { name: NAMES.agy, perms: PERMS.agy, models };
+  }
+  if (agent === "opencode") {
+    const src = dflt?.models?.length ? dflt.models : OPENCODE_MODELS;
+    const models = src.map((m) => ({ id: m.id, name: m.name ?? m.id, efforts: [], defaultEffort: null, fast: false }));
+    if (current && !models.some((m) => m.id === current)) {
+      models.unshift({ id: current, name: current, efforts: [], defaultEffort: null, fast: false });
+    }
+    return { name: NAMES.opencode, perms: PERMS.opencode, models };
+  }
   const all = (dflt?.models ?? []).map((m) => ({ id: m.id, name: m.label, efforts: m.efforts?.length ? m.efforts : ["low", "medium", "high", "xhigh"],
     defaultEffort: m.defaultEffort ?? dflt?.effort ?? null, fast: m.fast, ...(m.ultrafast ? { ultrafast: true } : {}) }));
   if (current && !all.some((m) => m.id === current)) all.unshift({ id: current, name: current, efforts: ["low", "medium", "high", "xhigh"], defaultEffort: dflt?.effort ?? null, fast: false });
@@ -223,7 +345,8 @@ export function menuFor(agent, dflt, current = null) {
 
 // The levels a model typed by id gets: its agent's usual ones.
 export function typedModel(agent, id) {
-  return { id, name: agent === "claude" ? modelName(id) : id, efforts: agent === "claude" ? CLAUDE_EFFORTS : ["low", "medium", "high", "xhigh"], defaultEffort: null, fast: false, typed: true };
+  const efforts = agent === "claude" ? CLAUDE_EFFORTS : agent === "agy" ? AGY_EFFORTS : agent === "opencode" ? [] : ["low", "medium", "high", "xhigh"];
+  return { id, name: agent === "claude" ? modelName(id) : id, efforts, defaultEffort: null, fast: false, typed: true };
 }
 
 // The person's picks in the model menus (the window's and the web's alike), in PICKS_FILE under the
@@ -296,7 +419,7 @@ export function modelSections(menus, agent, picks, q) {
     if (rows.length) out.push(capped(k, m.name, k, rows));
   }
   // one word that could be an id, and no model has it: start any agent on it as typed
-  if (/^[\w.\[\]-]{2,60}$/.test(query)) {
+  if (/^[\w.\[\]\/#-]{2,80}$/.test(query)) {
     const rows = [agent, ...Object.keys(menus ?? {}).filter((x) => x !== agent)]
       .filter((k) => menus?.[k] && !saved(k).some((m) => m.id === query)).map((k) => ({ agent: k, ...typedModel(k, query), pinned: false }));
     if (rows.length) out.push({ key: "typed", title: "Use the id typed", agent, rows, more: 0 });
@@ -306,6 +429,10 @@ export function modelSections(menus, agent, picks, q) {
 
 // The picker row that is what runs now (`c` from current()), or the model as it is.
 export function rowFor(agent, c) {
+  if (agent === "agy") {
+    const m = c?.model ? AGY_MODELS.find((x) => x.id === c.model || x.name === c.model) : null;
+    return m?.id ?? c?.model ?? null;
+  }
   if (agent !== "claude") return c?.model ?? null;
   const has = (m, x) => (m.match ?? [m.id]).includes(x);
   // What runs (the log's model) wins; the alias it was started with only tells which row of
@@ -325,11 +452,18 @@ const CLAUDE_VALUE = new Set(["--add-dir", "--mcp-config", "--append-system-prom
   "--fallback-model", "--output-format", "--input-format", "--name", "--setting-sources", "--betas", "--debug-file"]);
 const CODEX_VALUE = new Set(["-c", "--config", "-m", "--model", "-p", "--profile", "-s", "--sandbox", "-a", "--ask-for-approval",
   "-C", "--cd", "--add-dir", "-i", "--image", "--enable", "--disable", "--local-provider", "--oss"]);
+const AGY_DROP = new Set(["--model", "--effort", "--mode", "--resume", "--conversation", "-r"]);
+const AGY_BARE = new Set(["--continue", "-c", "--dangerously-skip-permissions"]);
+const AGY_VALUE = new Set(["--add-dir", "--agent", "--input-format", "--json-schema", "--log-file", "--output-format",
+  "--print-timeout", "--project", "--prompt-interactive", "-i", "--settings"]);
+const OPENCODE_DROP = new Set(["-m", "--model", "-s", "--session", "--agent"]);
+const OPENCODE_BARE = new Set(["--continue", "-c", "--auto", "--fork"]);
+const OPENCODE_VALUE = new Set(["--server", "--prompt", "-p", "--log-level", "--replay-limit"]);
 
-// Where the agent's own word (claude, codex) is in argv: a terminal's argv starts with what launched it (nice,
+// Where the agent's own word (claude, codex, agy, opencode) is in argv: a terminal's argv starts with what launched it (nice,
 // sh -c, env, the person's `bash -ic`), whose words are no agent flags (#1001: its -ic was Codex's `-i c`, an image).
 function agentAt(argv) {
-  return argv.findIndex((a, i) => (i === 0 || !String(a).startsWith("-")) && /^(claude|codex)$/.test(String(a).split("/").pop()));
+  return argv.findIndex((a, i) => (i === 0 || !String(a).startsWith("-")) && /^(claude|codex|agy|opencode)$/.test(String(a).split("/").pop()));
 }
 
 // The old agent's flags worth keeping (permissions, folders, ...), without what is chosen again
@@ -344,6 +478,19 @@ function kept(kind, argv) {
       if (CLAUDE_DROP.has(a)) { if (rest[i + 1] && !rest[i + 1].startsWith("-")) i++; continue; }
       if ([...CLAUDE_DROP].some((f) => a.startsWith(f + "="))) continue;
       if (CLAUDE_VALUE.has(a)) { out.push(a, rest[++i]); continue; }
+      if (a.startsWith("-")) out.push(a);
+    } else if (kind === "agy") {
+      if (AGY_BARE.has(a)) continue;
+      if (AGY_DROP.has(a)) { if (rest[i + 1] && !rest[i + 1].startsWith("-")) i++; continue; }
+      if ([...AGY_DROP].some((f) => a.startsWith(f + "="))) continue;
+      if (AGY_VALUE.has(a)) { out.push(a, rest[++i]); continue; }
+      if (a.startsWith("-")) out.push(a);
+    } else if (kind === "opencode") {
+      if (i === 0 && a === "mini") continue;
+      if (OPENCODE_BARE.has(a)) continue;
+      if (OPENCODE_DROP.has(a)) { if (rest[i + 1] && !rest[i + 1].startsWith("-")) i++; continue; }
+      if ([...OPENCODE_DROP].some((f) => a.startsWith(f + "="))) continue;
+      if (OPENCODE_VALUE.has(a)) { out.push(a, rest[++i]); continue; }
       if (a.startsWith("-")) out.push(a);
     } else {
       if (i === 0 && (a === "resume" || a === "fork")) { if (rest[1] && !rest[1].startsWith("-")) i++; continue; }
@@ -360,16 +507,20 @@ function kept(kind, argv) {
 // The extra flags a task's agent was started with (#1222: shepherdr-task's flags.py keeps them one word each,
 // --advisor=opus, or a bare --verbose), for the line under the box: none of what Shepherdr sets itself, a flag's
 // separate value or a first message.
-const OWN_BARE = new Set(["--dangerously-skip-permissions", "--continue", "--fork-session", "--no-daemon", "--dangerously-bypass-approvals-and-sandbox", "--approve-for-me", "--not-so-yolo", "--last"]);
+const OWN_BARE = new Set(["--dangerously-skip-permissions", "--continue", "--fork-session", "--no-daemon", "--dangerously-bypass-approvals-and-sandbox", "--approve-for-me", "--not-so-yolo", "--last", "--auto", "--fork"]);
 export function extraFlags(kind, argv) {
   argv = argv ?? [];
   const at = agentAt(argv);
   if (at < 0) return [];
-  const value = kind === "claude" ? new Set([...CLAUDE_VALUE, ...CLAUDE_DROP]) : CODEX_VALUE;
+  const value = kind === "claude" ? new Set([...CLAUDE_VALUE, ...CLAUDE_DROP])
+    : kind === "agy" ? new Set([...AGY_VALUE, ...AGY_DROP])
+    : kind === "opencode" ? new Set([...OPENCODE_VALUE, ...OPENCODE_DROP])
+    : CODEX_VALUE;
+  const drop = kind === "claude" ? CLAUDE_DROP : kind === "agy" ? AGY_DROP : kind === "opencode" ? OPENCODE_DROP : new Set();
   return argv.slice(at + 1).map(String).filter((a, i, rest) => {
     if (!a.startsWith("--") || a === "--" || (i > 0 && value.has(rest[i - 1]))) return false;
     const name = a.split("=")[0];
-    if (a.includes("=")) return !CLAUDE_DROP.has(name) && !(name === "--config" && /^(model|model_reasoning_effort|service_tier|projects|hooks)[=.]/.test(a.slice(9)));
+    if (a.includes("=")) return !drop.has(name) && !(name === "--config" && /^(model|model_reasoning_effort|service_tier|projects|hooks)[=.]/.test(a.slice(9)));
     return !value.has(a) && !OWN_BARE.has(a);
   });
 }
@@ -382,7 +533,7 @@ export function freshArgv(kind, argv) {
 }
 
 // argv without its session (a resume, fork, session id or first message): { out, resumed }, or null when no
-// claude/codex word is in it.
+// known agent word is in it.
 function stripSession(kind, argv) {
   argv = argv ?? [];
   const at = agentAt(argv);
@@ -397,6 +548,18 @@ function stripSession(kind, argv) {
       if (a === "--continue" || a === "-c") { resumed = true; continue; }
       if (a === "--fork-session") continue;
       if (CLAUDE_VALUE.has(a) || ["--model", "--effort", "--settings", "--permission-mode"].includes(a)) { out.push(a, rest[++i]); continue; }
+    } else if (kind === "agy") {
+      if (a === "--resume" || a === "--conversation" || a === "-r") { resumed = true; if (rest[i + 1] && !rest[i + 1].startsWith("-")) i++; continue; }
+      if (/^--(resume|conversation)=/.test(a)) { resumed = true; continue; }
+      if (a === "--continue" || a === "-c") { resumed = true; continue; }
+      if (AGY_VALUE.has(a) || ["--model", "--effort", "--mode"].includes(a)) { out.push(a, rest[++i]); continue; }
+    } else if (kind === "opencode") {
+      if (i === 0 && a === "mini") { out.push(a); continue; }
+      if (a === "--session" || a === "-s") { resumed = true; if (rest[i + 1] && !rest[i + 1].startsWith("-")) i++; continue; }
+      if (/^--session=/.test(a)) { resumed = true; continue; }
+      if (a === "--continue" || a === "-c") { resumed = true; continue; }
+      if (a === "--fork") continue;
+      if (OPENCODE_VALUE.has(a) || ["-m", "--model", "--agent"].includes(a)) { out.push(a, rest[++i]); continue; }
     } else {
       if (i === 0 && (a === "resume" || a === "fork")) { resumed = true; continue; }
       if (a === "--last") continue;
@@ -426,6 +589,24 @@ export function argvFor(pick, old) {
     if (same && old.session) return { argv: [...a, "--resume", old.session], resume: true, base: a };
     return { argv: a, resume: false, base: a };
   }
+  if (pick.agent === "agy") {
+    const a = ["agy", ...flags];
+    if (pick.model) a.push("--model", pick.model);
+    if (pick.effort) a.push("--effort", pick.effort);
+    if (pick.perm === "bypassPermissions") a.push("--dangerously-skip-permissions");
+    else if (pick.perm && pick.perm !== "manual") a.push("--mode", pick.perm);
+    if (same && old.session) return { argv: [...a, "--resume", old.session], resume: true, base: a };
+    return { argv: a, resume: false, base: a };
+  }
+  if (pick.agent === "opencode") {
+    const useMini = Boolean(pick.model || pick.perm === "plan");
+    const a = useMini ? ["opencode", "mini", ...flags] : ["opencode", ...flags];
+    if (pick.model) a.push("--model", pick.model);
+    if (pick.perm === "plan") a.push("--agent", "plan");
+    else if (pick.perm === "auto" && !useMini) a.push("--auto");
+    if (same && old.session) return { argv: [...a, "--session", old.session], resume: true, base: a };
+    return { argv: a, resume: false, base: a };
+  }
   // Codex runs its commands outside hc without --no-daemon (as shepherdr-task and restart.sh add).
   const a = [...flags, "--no-daemon"];
   if (pick.model) a.push("-m", pick.model);
@@ -442,6 +623,14 @@ export function argvFor(pick, old) {
 
 // The conversation's id, from its log's file name.
 export function sessionOf(kind, path) {
+  if (kind === "agy") {
+    const m = /\/brain\/([0-9a-f-]{36})\/\.system_generated\/logs\/transcript\.jsonl$/.exec(path ?? "");
+    return m ? m[1] : null;
+  }
+  if (kind === "opencode") {
+    const m = /opencode\.db#([^#\s]+)$/.exec(path ?? "");
+    return m ? m[1] : null;
+  }
   const m = kind === "claude" ? /([0-9a-f-]{36})\.jsonl$/.exec(path ?? "") : /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/.exec(path ?? "");
   return m ? m[1] : null;
 }
@@ -450,13 +639,26 @@ export function sessionOf(kind, path) {
 // and speed, resuming `session`.
 export function resumeArgv(kind, argv, session) {
   const out = stripSession(kind, argv)?.out ?? [kind];
-  return kind === "claude" ? [...out, "--resume", session] : [out[0], "resume", ...out.slice(1), session];
+  if (kind === "claude" || kind === "agy") return [...out, "--resume", session];
+  if (kind === "opencode") return [...out, "--session", session];
+  return [out[0], "resume", ...out.slice(1), session];
 }
 
 // A copy of the conversation in a new tab beside this one, through the CLI's own fork.
 export function forkArgv(kind, argv, session) {
   argv = argv ?? [];
   // The same model, effort and speed as the original.
+  if (kind === "agy") {
+    const same = ["--model", "--effort", "--mode"].flatMap((f) => { const v = flag(argv, f); return v ? [f, v] : []; });
+    const flags = [...kept(kind, argv), ...same];
+    return ["agy", ...flags, "--resume", session];
+  }
+  if (kind === "opencode") {
+    const m = flag(argv, "-m", "--model"), ag = flag(argv, "--agent");
+    const same = [...(m ? ["--model", m] : []), ...(ag ? ["--agent", ag] : [])];
+    const flags = [...kept(kind, argv), ...same];
+    return ["opencode", "mini", ...flags, "--session", session, "--fork"];
+  }
   const same = kind === "claude"
     ? ["--model", "--effort", "--settings"].flatMap((f) => { const v = flag(argv, f); return v ? [f, v] : []; })
     : (() => {
@@ -471,7 +673,7 @@ export function forkArgv(kind, argv, session) {
 // #1050: a fork of a task's conversation while the task's agent runs works in the same folder, so two agents would
 // edit one worktree. The task's live agent (a terminal record from `all`, reviewers and helpers aside) when `t` is a
 // task's terminal, else null: the fork then asks first (FORK_LIVE).
-const AGENT_APPS = new Set(["claude-code", "claude", "codex"]);
+const AGENT_APPS = new Set(["claude-code", "claude", "codex", "agy", "antigravity", "opencode"]);
 // a foreground program's own name, Nix's ".claude-wrapped" as "claude" (#1410; core/send.js progName)
 const progName = (name) => String(name ?? "").split("/").pop().replace(/^\.(.+)-wrapped$/, "$1");
 export function liveTaskAgent(t, all) {

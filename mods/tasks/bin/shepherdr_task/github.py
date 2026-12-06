@@ -1118,7 +1118,7 @@ def removal_leftover(wt):
 # left part of the folder behind, and the server holding GBs ran on for hours. Before a removal everything whose
 # folder is inside it is stopped, but never a terminal's own program (its shell or agent: a child of
 # herdr-core), Herdr itself, an agent CLI, shepherdr-task itself or what started it.
-KEEP_NAMES = re.compile(r"(?:herdr|shepherdr|hc$|claude$|codex$|pi$|opencode$)")
+KEEP_NAMES = re.compile(r"(?:herdr|shepherdr|hc$|claude$|codex$|agy$|pi$|opencode$)")
 STOP_WAIT = 5.0
 
 

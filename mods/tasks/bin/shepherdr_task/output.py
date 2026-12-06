@@ -56,7 +56,8 @@ def subagent(k):
     lb = k.get("labels") or {}
     st = k.get("status")
     st = st.get("state") if isinstance(st, dict) else st
-    cli = lb.get("shepherdr.agent") or ("codex" if "codex" in str(k.get("agent") or "") else "claude" if k.get("agent") else None)
+    ag = str(k.get("agent") or "")
+    cli = lb.get("shepherdr.agent") or ("codex" if "codex" in ag else "agy" if "agy" in ag or "antigravity" in ag else "opencode" if "opencode" in ag else "claude" if ag else None)
     return {"address": k["address"], "parent": k.get("parent"), "role": lb.get("shepherdr.role") or "helper", "agent": cli,
             "name": k.get("name"), "status": "working" if st == "working" else "needs" if st == "blocked" else "done",
             "at": k.get("created_ms")}

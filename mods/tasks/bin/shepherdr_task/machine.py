@@ -152,7 +152,7 @@ def hold_reason(h, limits=None):
 
 PATHS = [os.path.join(HOME, ".local", "bin"), "/usr/local/bin", "/opt/homebrew/bin",
          os.path.join(HOME, ".npm-global", "bin"), os.path.join(HOME, ".bun", "bin"),
-         os.path.join(HOME, ".claude", "local")]
+         os.path.join(HOME, ".claude", "local"), os.path.join(HOME, ".opencode", "bin")]
 
 
 def which(name):
@@ -162,7 +162,9 @@ def which(name):
 # Plan usage is never read here: only each agent's own command shows it (#ban-risk second pass). Claude Code's
 # /usage and Codex's /status, in the person's own session.
 NO_USAGE = {"claude": "Shepherdr doesn't read Claude plan usage. Open Claude Code and run /usage.",
-            "codex": "Shepherdr doesn't read Codex plan usage. Open Codex and run /status."}
+            "codex": "Shepherdr doesn't read Codex plan usage. Open Codex and run /status.",
+            "agy": "Shepherdr doesn't read Antigravity plan usage. Open Antigravity and run agy usage.",
+            "opencode": "Shepherdr doesn't read OpenCode plan usage. Open OpenCode and run opencode stats."}
 
 
 def limits():

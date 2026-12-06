@@ -10,10 +10,10 @@ import { starting } from "./screens.js";
 
 export const PAGE = 200;
 export const KEEP = 2000;
-export const KINDS = { "claude-code": "claude", claude: "claude", codex: "codex" };
+export const KINDS = { "claude-code": "claude", claude: "claude", codex: "codex", agy: "agy", antigravity: "agy", opencode: "opencode" };
 
-// The CLI a terminal runs, as the chat knows them ("claude", "codex"), else null.
-export const kindOf = (t) => KINDS[t?.status?.app] ?? KINDS[t?.foreground?.name] ?? null;
+// The CLI a terminal runs, as the chat knows them ("claude", "codex", "agy", "opencode"), else null.
+export const kindOf = (t) => KINDS[t?.status?.app] ?? KINDS[t?.foreground?.name] ?? KINDS[t?.labels?.["shepherdr.agent"]] ?? null;
 
 export class ChatReader {
   constructor(io, addr) {
@@ -56,7 +56,7 @@ export class ChatReader {
       // The agent's last recorded log is still readable when a page opens after it stopped.
       let saved = null;
       try { saved = JSON.parse(t.labels?.["shepherdr.resume"] || "null"); } catch {}
-      if (typeof saved?.log === "string" && saved.log.startsWith("/") && ["claude", "codex"].includes(saved.kind)) {
+      if (typeof saved?.log === "string" && saved.log.startsWith("/") && ["claude", "codex", "agy", "opencode"].includes(saved.kind)) {
         this.fixed(saved.log, saved.kind);
         return true;
       }
@@ -71,9 +71,9 @@ export class ChatReader {
     // "Hooks need review", trust this folder), which shows as a card under an empty chat, as the window's chat has it
     // (SHEP-263: the web said "Can't find this conversation" instead, and the card never showed).
     if (!path && starting(t)) path = "pending";
-    // Codex opens its log with its first message: past those screens and idle, with no message yet, it has none.
+    // Codex, Antigravity and OpenCode open their log/session with their first message: past start screens and idle, with no message yet, they have none.
     // Still an empty chat (the first message can be typed here), until it has worked a turn with no log to show.
-    if (!path && kind === "codex" && t?.state === "live" && !((t.turn ?? 0) > 1) && (t.status?.state ?? "idle") !== "blocked") path = "pending";
+    if (!path && (kind === "codex" || kind === "agy" || kind === "opencode") && t?.state === "live" && !((t.turn ?? 0) > 1) && (t.status?.state ?? "idle") !== "blocked") path = "pending";
     if (path === "pending" || !path) {
       const was = this.state;
       this.reset();

@@ -254,6 +254,8 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
 const PERM_ABOUT: Record<string, Record<string, string>> = {
   claude: { manual: "Asks before edits and commands", default: "Asks before edits and commands", acceptEdits: "Edits files without asking", plan: "Plans first and changes nothing", auto: "Decides by itself what is safe to run", bypassPermissions: "Never asks" },
   codex: { "read-only": "Reads, and asks before anything else", auto: "Can edit the workspace. Uses Shepherdr’s setting to ask when it needs more access.", approve: "Its own review allows safe steps, asks you about risky ones", full: "Runs outside the sandbox without asking. Matches danger-full-access with approvals off." },
+  agy: { manual: "Asks before edits and commands", auto: "Decides by itself what is safe to run", "accept-edits": "Edits files without asking", plan: "Plans first and changes nothing", bypassPermissions: "Never asks" },
+  opencode: { manual: "Asks before edits and commands", auto: "Auto-approves permissions not explicitly denied", plan: "Plans first in read-only plan mode" },
 };
 const PERM_LABEL: Record<string, string> = { manual: "Default", bypassPermissions: "Bypass" };
 
@@ -281,7 +283,7 @@ export function catalogOf(machine: string, choices: any[], installed: Record<str
 
 /* ---------- the plans' use, and the warnings line ---------- */
 
-const PLAN_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", elevenlabs: "ElevenLabs" };
+const PLAN_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", agy: "Antigravity", opencode: "OpenCode", elevenlabs: "ElevenLabs" };
 
 export function plansOf(snap: Snapshot): Config["plans"] {
   const out: Config["plans"] = [];
@@ -474,7 +476,7 @@ export function scheduleOf(id: string): { machine: string | null; folder: string
 
 /** The agent settings each run copies into its task, using the same keys as auto edit --set. */
 export function scheduleAgentArgs(value: any): string[] {
-  if (!["claude", "codex"].includes(value?.agent) || [value.model, value.effort, value.perm].some((x) => x != null && (typeof x !== "string" || !/^[\w.\[\]:/-]{1,80}$/.test(x)))) throw new Error("Pick a valid agent, model, effort and permissions.");
+  if (!["claude", "codex", "agy", "opencode"].includes(value?.agent) || [value.model, value.effort, value.perm].some((x) => x != null && (typeof x !== "string" || !/^[\w.\[\]:\/#-]{1,80}$/.test(x)))) throw new Error("Pick a valid agent, model, effort and permissions.");
   const speed = value.fast === "ultrafast" && value.agent === "codex" ? "ultrafast" : value.fast === true ? "fast" : "regular";
   return Object.entries({ agent: value.agent, model: value.model ?? "", effort: value.effort ?? "", speed, permission: value.perm ?? "" })
     .flatMap(([key, v]) => ["--set", `${key}=${v}`]);

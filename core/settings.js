@@ -3,7 +3,7 @@
 // web app's Settings say the same. shepherdr-task reads the file (shepherdr_task/settings.py: settings_for); its defaults are
 // DEFAULTS there and here.
 // Shared core: the source is core/settings.js; bin/sync-shared copies it into the mods in lib/COPIES.
-import { NAMES, levelName, current, rowFor, menuFor, permAcross, speedName, speedFor } from "./agents.js";
+import { ALL_AGENTS, NAMES, levelName, current, rowFor, menuFor, permAcross, speedName, speedFor } from "./agents.js";
 import { SERVE } from "./host.js";
 
 // ---- the frame -------------------------------------------------------------------------------------------------
@@ -151,9 +151,14 @@ export function modelLabel(menus, sel) {
 // What the agents offer, from each CLI's own settings (agents.js parseDefaults) and which are installed:
 // { menus, permDefault, defaults } (defaults: the first installed CLI's own, what an unset role runs).
 // `codexPerm`: Settings' Codex permission (codexPermOf).
-export function choicesFrom(dflts, installed = { claude: true, codex: true }, codexPerm = "auto") {
-  const menus = Object.fromEntries(["claude", "codex"].filter((k) => installed[k]).map((k) => [k, menuFor(k, dflts[k])]));
-  const permDefault = { claude: dflts.claude?.mode ?? "manual", codex: codexPerm };
+export function choicesFrom(dflts, installed = { claude: true, codex: true, agy: false, opencode: false }, codexPerm = "auto") {
+  const menus = Object.fromEntries(ALL_AGENTS.filter((k) => installed[k]).map((k) => [k, menuFor(k, dflts[k])]));
+  const permDefault = {
+    claude: dflts.claude?.mode ?? "manual",
+    codex: codexPerm,
+    agy: dflts.agy?.mode ?? "manual",
+    opencode: dflts.opencode?.mode ?? "manual",
+  };
   const first = menus.claude ? "claude" : Object.keys(menus)[0] ?? "claude";
   const c = current(first, [], {}, dflts[first]);
   const model = rowFor(first, c) ?? menus[first]?.models?.[0]?.id ?? null;
@@ -237,9 +242,9 @@ export const BRANCH = {
 // as --advisor opus. shepherdr-task checks them (`shepherdr-task flags`, flags.py: real flags only, none Shepherdr sets) and
 // keeps them one word each (--advisor=opus); a task's own (--flags, --set flags=) replace them.
 export const FLAGS = {
-  rows: [["claude", "Claude Code flags"], ["codex", "Codex flags"]],
+  rows: [["claude", "Claude Code flags"], ["codex", "Codex flags"], ["agy", "Antigravity flags"], ["opencode", "OpenCode flags"]],
   about: (cli) => `Extra flags for ${cli} when it runs a task, as you'd type them. A task can set its own. Empty: the level above's; "none": no extra flags.`,
-  example: { claude: "--advisor opus", codex: "--search" },
+  example: { claude: "--advisor opus", codex: "--search", agy: "--sandbox", opencode: "--standalone" },
   none: "none",
 };
 // Flags as one line, quoted only where a shell needs it: ["--advisor=opus", "--name=a b"] -> --advisor=opus '--name=a b'.

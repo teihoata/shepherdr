@@ -31,11 +31,14 @@ CLAUDE_VALUE = {"--add-dir", "--mcp-config", "--append-system-prompt", "--system
                 "--model", "--effort", "--settings", "--permission-mode"}
 CODEX_VALUE = {"-c", "--config", "-m", "--model", "-p", "--profile", "-s", "--sandbox", "-a", "--ask-for-approval",
                "-C", "--cd", "--add-dir", "-i", "--image", "--enable", "--disable", "--local-provider", "--oss"}
+AGY_VALUE = {"--add-dir", "--agent", "--input-format", "--json-schema", "--log-file", "--output-format",
+             "--print-timeout", "--project", "--prompt-interactive", "-i", "--settings", "--model", "--effort", "--mode"}
+OPENCODE_VALUE = {"--server", "--prompt", "-p", "--log-level", "--replay-limit", "-m", "--model", "--agent"}
 
 
 def kind_of(word):
     b = os.path.basename(str(word))
-    return b if b in ("claude", "codex") else None
+    return b if b in ("claude", "codex", "agy", "opencode") else None
 
 
 def base_argv(argv):
@@ -60,6 +63,32 @@ def base_argv(argv):
                 out += [a, rest[i + 1]]
                 i += 2
                 continue
+        elif kind == "agy":
+            if a in ("--resume", "--conversation", "-r"):
+                i += 2 if i + 1 < len(rest) and not rest[i + 1].startswith("-") else 1
+                continue
+            if re.match(r"^--(resume|conversation)=", a) or a in ("--continue", "-c"):
+                i += 1
+                continue
+            if a in AGY_VALUE and i + 1 < len(rest):
+                out += [a, rest[i + 1]]
+                i += 2
+                continue
+        elif kind == "opencode":
+            if i == 0 and a == "mini":
+                out.append(a)
+                i += 1
+                continue
+            if a in ("--session", "-s"):
+                i += 2 if i + 1 < len(rest) and not rest[i + 1].startswith("-") else 1
+                continue
+            if re.match(r"^--session=", a) or a in ("--continue", "-c", "--fork"):
+                i += 1
+                continue
+            if a in OPENCODE_VALUE and i + 1 < len(rest):
+                out += [a, rest[i + 1]]
+                i += 2
+                continue
         else:
             if i == 0 and a in ("resume", "fork"):
                 i += 2 if i + 1 < len(rest) and not rest[i + 1].startswith("-") else 1
@@ -81,8 +110,10 @@ def base_argv(argv):
 def resume_argv(kind, argv, session, message=None):
     """argv (base_argv's) resuming `session`, with a first message when given."""
     tail = [message] if message else []
-    if kind == "claude":
+    if kind in ("claude", "agy"):
         return [*argv, "--resume", session, *tail]
+    if kind == "opencode":
+        return [*argv, "--session", session, *tail]
     return [argv[0], "resume", *argv[1:], session, *tail]
 
 
@@ -200,7 +231,7 @@ def back_after_boot(cut, report):
     left, back = [], []
     for k, rec in cut:
         new = None
-        if rec.get("kind") in ("claude", "codex") and rec.get("session") and rec.get("argv"):
+        if rec.get("kind") in ("claude", "codex", "agy", "opencode") and rec.get("session") and rec.get("argv"):
             try:
                 new = restart_assistant(k, None)
             except Exception:  # never stops the tick
@@ -329,7 +360,7 @@ def restart_assistant(k, message):
         rec = read_record(k) or {}
         cwd = rec.get("cwd") or k.get("cwd") or HOME
         base = ["hc", "run", "--bg", "--json", "--no-parent", "--cwd", cwd, *keep, *place, "--label", "shepherdr.role=coordinator"]
-        if rec.get("kind") in ("claude", "codex") and rec.get("session") and rec.get("argv"):
+        if rec.get("kind") in ("claude", "codex", "agy", "opencode") and rec.get("session") and rec.get("argv"):
             argv = mcp_wrap(resume_argv(rec["kind"], list(rec["argv"]), rec["session"], message), cwd)
             r = run([*base, "--label", f"shepherdr.agent={rec['kind']}", "--", *clean_env(argv)])
         elif message:

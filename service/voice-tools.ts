@@ -707,7 +707,7 @@ function settingsPage(id: string): string | null {
   if (!w) return "";
   const hit = SETTINGS.find((n: string) => w.includes(n.toLowerCase()) || (w.length > 2 && n.toLowerCase().startsWith(w)));
   if (hit) return hit;
-  if (/model|claude|codex|agent/.test(w)) return "Agents";
+  if (/model|claude|codex|agy|antigravity|opencode|agent/.test(w)) return "Agents";
   if (/review|merge|proof/.test(w)) return "Tasks";
   if (/voice|screens|schedule|reaction|terminal|plugin/.test(w)) return "Plugins";
   if (/plan|limit|usage/.test(w)) return "Usage";

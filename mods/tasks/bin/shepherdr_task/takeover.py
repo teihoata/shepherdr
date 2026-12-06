@@ -21,16 +21,18 @@ CHECK = r"""
 limit=; if command -v timeout >/dev/null 2>&1; then limit='timeout 10'; fi
 if command -v claude >/dev/null 2>&1; then echo "claude=$($limit claude auth status </dev/null 2>/dev/null | grep -o '"loggedIn": *[a-z]*' | head -n 1)"; else echo claude=missing; fi
 if command -v codex >/dev/null 2>&1; then echo "codex=$($limit codex login status </dev/null 2>&1 | grep -oiE '^[[:space:]]*((not )?logged in|API key configured)([[:space:]]|$)' | head -n 1)"; else echo codex=missing; fi
+if command -v agy >/dev/null 2>&1; then if [ -s "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" ]; then echo agy=ready; else echo agy=unknown; fi; else echo agy=missing; fi
+if command -v opencode >/dev/null 2>&1; then echo opencode=ready; else echo opencode=missing; fi
 """
 # In the login shell agents start in, so its PATH has what mise, nvm or a profile put there.
 LOGIN = 'if command -v bash >/dev/null 2>&1; then exec bash -lc "$1"; else exec sh -lc "$1"; fi'
-NAMES = {"claude": "Claude Code", "codex": "Codex"}
+NAMES = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity", "opencode": "OpenCode"}
 
 
 def cli_state(word):
     if word == "missing":
         return "missing"
-    if re.search(r'"loggedIn": *true|^(?:logged in|API key configured)\b', word or "", re.I):
+    if word == "ready" or re.search(r'"loggedIn": *true|^(?:logged in|API key configured)\b', word or "", re.I):
         return "ready"
     if re.search(r'"loggedIn": *false|^not logged in', word or "", re.I):
         return "signed-out"
@@ -38,13 +40,19 @@ def cli_state(word):
 
 
 def check_machine(machine=None):
-    """{claude, codex: "ready" | "signed-out" | "missing" | None, at}, or None when it couldn't run."""
+    """{claude, codex, agy, opencode: "ready" | "signed-out" | "missing" | None, at}, or None when it couldn't run."""
     on = ["--on", machine] if machine else []
     r = run(["hc", "exec", *on, "--timeout", "30", "--", "sh", "-c", LOGIN, "x", CHECK])
     words = dict(ln.split("=", 1) for ln in r.stdout.split("\n") if "=" in ln)
     if r.returncode != 0 or not words:
         return None
-    return {"claude": cli_state(words.get("claude", "").strip()), "codex": cli_state(words.get("codex", "").strip()), "at": now()}
+    return {
+        "claude": cli_state(words.get("claude", "").strip()),
+        "codex": cli_state(words.get("codex", "").strip()),
+        "agy": cli_state(words.get("agy", "").strip()),
+        "opencode": cli_state(words.get("opencode", "").strip()),
+        "at": now(),
+    }
 
 
 def read_checks():
@@ -78,7 +86,7 @@ def cli_check_pass(report=None, force=False):
         machines[""]["failed"] = now()
     write_checks(d)
     if report is not None and "" in machines:
-        report["cli_check"] = {"": {k: v for k, v in machines[""].items() if k in ("claude", "codex")}}
+        report["cli_check"] = {"": {k: v for k, v in machines[""].items() if k in ("claude", "codex", "agy", "opencode")}}
     return d
 
 

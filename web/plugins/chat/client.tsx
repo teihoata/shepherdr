@@ -1368,7 +1368,7 @@ export default definePlugin({
     reg.commands.push(
       { id: 'chat.reply', title: 'Write in the chat', area: 'Chat', icon: 'reply', keys: ['R'], words: 'reply message box type focus compose', when: () => !!focusChat(), run: () => void focusBox() },
       { id: 'chat.end', title: 'Go to the newest message', area: 'Chat', icon: 'toend', keys: ['End'], words: 'jump bottom latest scroll down end', when: () => isOffEnd(focusChat()), run: () => void toEnd(focusChat()) },
-      { id: 'chat.model', title: 'Change model, effort or speed', area: 'Chat', icon: 'agent', keys: ['Mod+Shift+M'], words: 'agent picker claude codex fast ultra-fast tier', when: () => !!boxPart('button.agent'), run: () => boxPart('button.agent')?.click() },
+      { id: 'chat.model', title: 'Change model, effort or speed', area: 'Chat', icon: 'agent', keys: ['Mod+Shift+M'], words: 'agent picker claude codex agy antigravity opencode fast ultra-fast tier', when: () => !!boxPart('button.agent'), run: () => boxPart('button.agent')?.click() },
     )
     // Share into Shepherdr (SHEP-345): a share lands in the chat open last
     watchLastChat()

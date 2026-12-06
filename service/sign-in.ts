@@ -1,4 +1,4 @@
-import { authNotice, signInMenu, type SignInNeed } from "./sign-in-screen.ts";
+import { authNotice, signInMenu, type SignInCli, type SignInNeed } from "./sign-in-screen.ts";
 import { cliOf, readScreen } from "../core/screens.js";
 import type { Hub } from "./hub.ts";
 import type { CoreTerminal } from "./hc/protocol.ts";
@@ -22,7 +22,7 @@ export class SignInWatch {
     if (this.cards.delete(addr)) this.changed();
   }
 
-  private lastNotice(addr: string, cli: "claude" | "codex") {
+  private lastNotice(addr: string, cli: SignInCli) {
     // Only CLI errors and informational records. Arbitrary chat messages may mention /login.
     const last = this.log(addr).findLast((item) => ["error", "heads", "agent", "user"].includes(item.kind));
     if (!last?.text || !["error", "heads"].includes(last.kind)) return null;
@@ -49,7 +49,8 @@ export class SignInWatch {
     return !!onScreen;
   }
 
-  private cli(t: CoreTerminal): "claude" | "codex" | null {
-    return cliOf(t) ?? (t.labels?.["shepherdr.agent"] === "claude" || t.labels?.["shepherdr.agent"] === "codex" ? t.labels["shepherdr.agent"] : null);
+  private cli(t: CoreTerminal): SignInCli | null {
+    const a = t.labels?.["shepherdr.agent"];
+    return (cliOf(t) as SignInCli | null) ?? (a === "claude" || a === "codex" || a === "agy" || a === "opencode" ? a : null);
   }
 }

@@ -178,12 +178,12 @@ export class Model {
           const detail: any = await client.call("terminal.get", { terminal: address }, 8000);
           const fg = detail.foreground ?? detail.terminal?.foreground;
           const name = String(fg?.name ?? "").replace("-code", "");
-          if ((name === "claude" || name === "codex") && fg?.pid) {
+          if ((name === "claude" || name === "codex" || name === "agy" || name === "opencode") && fg?.pid) {
             kind = name;
             path = (await sh(this.hub, FIND, ["chat", kind, String(fg.pid)], machine)).stdout.trim().split("\n").pop();
           }
         }
-        if (typeof path === "string" && path.startsWith("/") && (kind === "claude" || kind === "codex")) {
+        if (typeof path === "string" && path.startsWith("/") && (kind === "claude" || kind === "codex" || kind === "agy" || kind === "opencode")) {
           const space = String(labels["shepherdr.coordinator.space"]);
           found[machine ? `${machine}/${space}` : space] = { path, kind };
         }

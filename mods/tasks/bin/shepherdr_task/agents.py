@@ -92,7 +92,7 @@ def front(k):
     if name in SHELLS:
         return "agent" if runs_command(fg.get("argv")) else "shell"
     kind = (k.get("labels") or {}).get("shepherdr.agent")
-    if kind in ("claude", "codex") and not name.startswith(kind) and name not in RUNTIMES and not name[:1].isdigit():
+    if kind in ("claude", "codex", "agy", "opencode") and not name.startswith(kind) and name not in RUNTIMES and not name[:1].isdigit():
         return "other"
     return "agent"
 
@@ -459,6 +459,10 @@ def startup_reason(cli, screen):
         return "Codex needs you to sign in"
     if cli == "claude" and re.search(r"select (?:a )?login method", words, re.I) and ("Claude account" in words or "Anthropic Console" in words):
         return "Claude Code needs you to sign in"
+    if cli == "agy" and re.search(r"sign in (?:with|to) Google", words, re.I):
+        return "Antigravity needs you to sign in"
+    if cli == "opencode" and re.search(r"connect a provider|opencode auth login", words, re.I):
+        return "OpenCode needs you to sign in"
     return None
 
 
@@ -468,7 +472,7 @@ def startup_asked(live):
     from .base import run
     for k in live:
         cli = (k.get("labels") or {}).get("shepherdr.agent", "claude")
-        if status_word(k) or k.get("turn") or cli not in ("claude", "codex"):
+        if status_word(k) or k.get("turn") or cli not in ("claude", "codex", "agy", "opencode"):
             continue
         address = k.get("address")
         seen = _startup_seen.get(address)
@@ -527,7 +531,10 @@ def agent_log(task, address=None):
 
 
 def said(d):
-    """An assistant line's words (Claude Code's, or Codex's response item), or None for anything else."""
+    """An assistant line's words (Claude Code's, Codex's, Antigravity's or OpenCode's), or None for anything else."""
+    if d.get("type") == "PLANNER_RESPONSE":
+        c = d.get("content")
+        return c.strip() if isinstance(c, str) and c.strip() else None
     msg = d.get("message") if d.get("type") == "assistant" and not d.get("isSidechain") and not d.get("isApiErrorMessage") else None
     if d.get("type") == "response_item" and (d.get("payload") or {}).get("role") == "assistant":
         msg = d["payload"]
@@ -549,6 +556,9 @@ def claude_user_words(d):
 
 def from_person(d):
     """A line that is someone writing to the agent: its words, else None."""
+    if d.get("type") == "USER_INPUT" and isinstance(d.get("content"), str):
+        m = re.search(r"<USER_REQUEST>\s*([\s\S]*?)\s*</USER_REQUEST>", d["content"])
+        return m.group(1) if m else d["content"]
     if d.get("type") == "event_msg" and (d.get("payload") or {}).get("type") == "user_message":
         return str(d["payload"].get("message") or "")
     words = claude_user_words(d)

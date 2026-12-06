@@ -776,7 +776,7 @@ def restart_assistant_resumed(c, k):
     from .revive import read_record, resume_argv
     rec = read_record(k) or {}
     labels = k.get("labels") or {}
-    if not rec.get("session") or rec.get("kind") not in ("claude", "codex") or not isinstance(rec.get("argv"), list):
+    if not rec.get("session") or rec.get("kind") not in ("claude", "codex", "agy", "opencode") or not isinstance(rec.get("argv"), list):
         return False
     script = c.p(".local", "share", NEW, "service", "restart.sh")
     if not os.path.isfile(script):

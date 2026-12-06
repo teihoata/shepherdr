@@ -251,7 +251,11 @@ REVIEWERS = {"codex": (["codex", "--no-daemon", "--sandbox", "read-only", "--ask
              "claude": (["claude", "--permission-mode", "dontAsk", "--tools=" + REVIEW_TOOLS, "--strict-mcp-config"],
                         {"--model": re.compile(r"[\w.:\[\]-]+"), "--effort": re.compile(r"\w+"),
                          # #1458: its templates folder, one word (a brief from before it has none)
-                         "--add-dir=": re.compile(re.escape(TEMPLATES))})}
+                         "--add-dir=": re.compile(re.escape(TEMPLATES))}),
+             "agy": (["agy", "--mode", "plan"],
+                     {"--model": re.compile(r"[\w.:\[\]-]+"), "--effort": re.compile(r"\w+")}),
+             "opencode": (["opencode", "mini", "--agent", "plan"],
+                          {"--model": re.compile(r"[\w.:\[\]/#-]+")})}
 HELPER = re.compile(r"[\w.-]+-(?:review|helper)(?:-[\w.-]+)?")
 
 
@@ -272,7 +276,7 @@ def helper_hc(words):
             j += 1
         elif opts[j] == "--name" and j + 1 < len(opts) and HELPER.fullmatch(opts[j + 1]):
             j += 2
-        elif opts[j] == "--label" and j + 1 < len(opts) and re.fullmatch(r"shepherdr\.(?:task=[\w#.@-]+|role=(?:reviewer|helper)|agent=(?:codex|claude))", opts[j + 1]):
+        elif opts[j] == "--label" and j + 1 < len(opts) and re.fullmatch(r"shepherdr\.(?:task=[\w#.@-]+|role=(?:reviewer|helper)|agent=(?:codex|claude|agy|opencode))", opts[j + 1]):
             j += 2
         else:
             return False
@@ -427,6 +431,10 @@ def resume_argv(argv, session, folder=None):
         return argv + ([] if has else ["--permission-mode", mode]) + ["--resume", session]
     if k == "codex":
         return [argv[0], "resume"] + argv[1:] + [session]
+    if k == "agy":
+        return argv + ["--resume", session]
+    if k == "opencode":
+        return argv + ["--session", session]
     return None
 
 

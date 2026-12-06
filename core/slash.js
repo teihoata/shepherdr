@@ -21,10 +21,22 @@ export const CODEX = [
   ["mcp", "List MCP tools"], ["resume", "Resume another conversation"], ["fork", "Fork this conversation"],
   ["logout", "Sign out"], ["quit", "Exit Codex"],
 ];
+export const AGY = [
+  ["model", "Choose the model"], ["effort", "Set the effort level"], ["compact", "Summarize the conversation to free context"],
+  ["clear", "Start a new conversation"], ["plan", "Switch to plan mode"], ["usage", "Show account quota usage"],
+  ["mcp", "Manage MCP servers"], ["agents", "List available agents"], ["help", "Show help"],
+];
+export const OPENCODE = [
+  ["model", "Choose the model"], ["new", "Start a new session"], ["compact", "Summarize the session"],
+  ["sessions", "Switch session"], ["agent", "Switch agent"], ["mcp", "Manage MCP servers"],
+  ["init", "Initialize project"], ["help", "Show help"],
+];
 // Commands that open a menu in the CLI when given no arguments.
 export const MENU = {
   claude: new Set(["agents", "config", "doctor", "effort", "export", "hooks", "login", "mcp", "memory", "model", "permissions", "plugin", "resume", "rewind", "status", "theme", "usage"]),
   codex: new Set(["model", "approvals", "review", "mention", "resume", "fork", "status", "diff"]),
+  agy: new Set(["model", "effort", "mcp", "agents", "usage"]),
+  opencode: new Set(["model", "sessions", "agent", "mcp"]),
 };
 
 // The person's own commands and skills, on the agent's machine: "name<TAB>description" lines.
@@ -47,7 +59,8 @@ export function scanned(stdout) {
 
 // Every command an agent knows, its CLI's first: [{ name, about }]. mine: the person's own (Claude Code only).
 export function commandList(kind, mine = []) {
-  const list = (kind === "codex" ? CODEX : CLAUDE).map(([name, about]) => ({ name, about }));
+  const src = kind === "codex" ? CODEX : kind === "agy" ? AGY : kind === "opencode" ? OPENCODE : CLAUDE;
+  const list = src.map(([name, about]) => ({ name, about }));
   if (kind !== "claude") return list;
   const seen = new Set(list.map((c) => c.name));
   return [...list, ...mine.filter((c) => !seen.has(c.name) && seen.add(c.name))];
@@ -72,6 +85,7 @@ export function opensMenu(kind, text) {
   if (!m) return null;
   if (MENU[kind]?.has(m[1])) return m[1];
   // The CLI completes a prefix to its first match ("/mo" runs /model).
-  const all = (kind === "codex" ? CODEX : CLAUDE).map(([n]) => n).filter((n) => n.startsWith(m[1]));
+  const src = kind === "codex" ? CODEX : kind === "agy" ? AGY : kind === "opencode" ? OPENCODE : CLAUDE;
+  const all = src.map(([n]) => n).filter((n) => n.startsWith(m[1]));
   return all.length && MENU[kind]?.has(all[0]) ? all[0] : null;
 }

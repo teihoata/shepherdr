@@ -9,7 +9,7 @@ import { confirm } from '@client/overlay.tsx'
 import type { Chat } from '@shared/types.ts'
 import type { Space } from '@shared/view.ts'
 
-const NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex' }
+const NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' }
 
 /** the running agent's name in a chat, or null: nothing runs there (not started, ended: its Stopped card restarts) */
 export function runningAgent(chat: Chat | undefined): string | null {

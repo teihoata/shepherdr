@@ -33,6 +33,38 @@ for p in "$pid" $(kids "$pid"); do
     [ -n "$id" ] || continue
     for f in "$c"/projects/*/"$id".jsonl; do [ -f "$f" ] && { echo "$f"; exit 0; }; done
     echo "pending"; exit 0
+  elif [ "$kind" = agy ]; then
+    if [ -d "/proc/$p/fd" ]; then
+      id=$(for d in /proc/$p/fd/*; do readlink "$d"; done 2>/dev/null | sed -nE 's|.*/antigravity-cli/(presence|conversations)/([0-9a-fA-F-]{36})\\.(lock|db)$|\\2|p' | head -n 1)
+    else
+      lsof=lsof
+      command -v lsof >/dev/null 2>&1 || lsof=/usr/sbin/lsof
+      id=$("$lsof" -p "$p" -Fn 2>/dev/null | sed -n 's/^n//p' | sed -nE 's|.*/antigravity-cli/(presence|conversations)/([0-9a-fA-F-]{36})\\.(lock|db)$|\\2|p' | head -n 1)
+    fi
+    [ -n "$id" ] || continue
+    f="$HOME/.gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript.jsonl"
+    [ -f "$f" ] && { echo "$f"; exit 0; }
+    echo "pending"; exit 0
+  elif [ "$kind" = opencode ]; then
+    db="$HOME/.local/share/opencode/opencode.db"
+    [ -f "$db" ] || continue
+    sid=""
+    if [ -r "/proc/$p/cmdline" ]; then
+      sid=$(tr '\\000' '\\n' < "/proc/$p/cmdline" 2>/dev/null | awk 'f{print; exit} /^(--session|-s)$/{f=1} /^--session=/{sub(/^--session=/,""); print; exit}')
+    else
+      sid=$(ps -o args= -p "$p" 2>/dev/null | tr ' ' '\\n' | awk 'f{print; exit} /^(--session|-s)$/{f=1} /^--session=/{sub(/^--session=/,""); print; exit}')
+    fi
+    if [ -z "$sid" ] && command -v python3 >/dev/null 2>&1; then
+      cwd=""
+      if [ -L "/proc/$p/cwd" ]; then cwd=$(readlink "/proc/$p/cwd" 2>/dev/null); else
+        lsof=lsof; command -v lsof >/dev/null 2>&1 || lsof=/usr/sbin/lsof
+        cwd=$("$lsof" -a -p "$p" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)
+      fi
+      if [ -n "$cwd" ]; then
+        sid=$(python3 -c 'import sqlite3,sys; con=sqlite3.connect(f"file:{sys.argv[1]}?mode=ro",uri=True); r=con.execute("SELECT id FROM session_v2 WHERE directory=? ORDER BY time_updated DESC LIMIT 1",(sys.argv[2],)).fetchone(); print(r[0] if r else "")' "$db" "$cwd" 2>/dev/null)
+      fi
+    fi
+    [ -n "$sid" ] && { echo "$db#$sid"; exit 0; }
   else
     if [ -d "/proc/$p/fd" ]; then
       f=$(for d in /proc/$p/fd/*; do readlink "$d"; done 2>/dev/null | grep '/rollout-.*\\.jsonl$' | main)
@@ -60,6 +92,47 @@ true`;
 //   log results <file> <offset>...    the first 64 KB of the lines at those offsets
 export const LOG = String.raw`
 mode="$1"; f="$2"
+case "$f" in
+  *opencode.db\#*)
+    db=$(printf '%s' "$f" | cut -d'#' -f1); sid=$(printf '%s' "$f" | cut -d'#' -f2-)
+    [ -f "$db" ] || { echo "missing"; exit 0; }
+    python3 - "$mode" "$db" "$sid" "$3" "$4" <<'PY'
+import json, sqlite3, sys
+mode, db, sid = sys.argv[1], sys.argv[2], sys.argv[3]
+con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+if not con.execute("SELECT 1 FROM session_v2 WHERE id=?", (sid,)).fetchone():
+    print("missing")
+    sys.exit(0)
+def load(rows):
+    out = []
+    for mid, mtype, seq, tc, data in rows:
+        parts = [json.loads(p[0]) for p in con.execute("SELECT data FROM session_part WHERE message_id=? ORDER BY ordinal", (mid,)).fetchall()]
+        rec = {"_opencode": True, "id": mid, "type": mtype, "seq": seq, "time_created": tc, "data": json.loads(data), "parts": parts}
+        out.append((seq, json.dumps(rec, separators=(",", ":"))))
+    return out
+if mode == "tail":
+    frm = int(sys.argv[4] or 0)
+    mx = con.execute("SELECT COALESCE(MAX(seq), 0) FROM session_message WHERE session_id=?", (sid,)).fetchone()[0]
+    if mx < frm: frm = 0
+    rows = con.execute("SELECT id, type, seq, time_created, data FROM session_message WHERE session_id=? AND seq>? ORDER BY seq", (sid, frm)).fetchall()
+    print(f"T {mx} {frm} {mx}")
+    for seq, js in load(rows):
+        print(f"{seq}\tJ\t{js}")
+elif mode == "page":
+    before = int(sys.argv[4] or 999999999999999)
+    want = int(sys.argv[5] or 200)
+    rows = con.execute("SELECT id, type, seq, time_created, data FROM session_message WHERE session_id=? AND seq<? ORDER BY seq DESC LIMIT ?", (sid, before, want)).fetchall()
+    rows.reverse()
+    start = rows[0][2] if rows else 0
+    end = rows[-1][2] if rows else 0
+    has_earlier = bool(rows and con.execute("SELECT 1 FROM session_message WHERE session_id=? AND seq<? LIMIT 1", (sid, start)).fetchone())
+    print(f"P {start if has_earlier else 0} {end}")
+    for seq, js in load(rows):
+        print(f"{seq}\tJ\t{js}")
+PY
+    exit 0
+    ;;
+esac
 [ -f "$f" ] || { echo "missing"; exit 0; }
 s=$(wc -c < "$f" | tr -d ' ')
 X='
@@ -126,9 +199,11 @@ BEGIN { pos = base; first = base; msgs = 0 }
     if (index(head, "\"type\":\"error\"") && (index(line, "access token could not be refreshed") || index(line, "codex mcp login"))) keep = 1
   } else if (index(head, "\"type\":\"turn_context\"")) {
     keep = 1
+  } else if (index(head, "\"step_index\":") && (index(head, "\"type\":\"USER_INPUT\"") || index(head, "\"type\":\"PLANNER_RESPONSE\""))) {
+    keep = 1
   }
   if (!keep) next
-  if (index(line, "\"type\":\"text\"") || index(line, "\"role\":\"user\",\"content\":\"") || index(head, "\"type\":\"message\"")) msgs++
+  if (index(line, "\"type\":\"text\"") || index(line, "\"role\":\"user\",\"content\":\"") || index(head, "\"type\":\"message\"") || index(head, "\"type\":\"USER_INPUT\"") || index(head, "\"type\":\"PLANNER_RESPONSE\"")) msgs++
   if (count) next
   gsub(/"data":"[^"]*"/, "\"data\":\"\"", line)
   gsub(/"image_url":"data:[^"]*"/, "\"image_url\":\"\"", line)
@@ -607,6 +682,47 @@ function claudeStep(name, input = {}) {
   const mcp = /^mcp__([^_]+(?:_[^_]+)*)__(.+)$/.exec(name);
   if (mcp) return { kind: "tool", line: `Used ${mcp[1]}: ${mcp[2]}`, doing: `${mcp[2].replace(/[_-]+/g, " ")} (${mcp[1]})` };
   return { kind: "tool", line: `Used ${name}`, doing: input.description ? clip(input.description, 60) : `Using ${name}` };
+}
+
+function agyStep(name, args = {}) {
+  const a = args && typeof args === "object" ? args : {};
+  switch (name) {
+    case "read_file": return { kind: "read", line: `Read ${short(a.Path ?? a.path)}`, doing: `Reading ${base(a.Path ?? a.path)}` };
+    case "edit_file": case "write_file": return { kind: "edit", line: `${name === "write_file" ? "Wrote" : "Edited"} ${short(a.Path ?? a.path)}`, doing: `Editing ${base(a.Path ?? a.path)}` };
+    case "run_command": {
+      const cmd = String(a.CommandLine ?? a.command ?? "");
+      const desc = a.toolSummary ? String(a.toolSummary) : "";
+      const line = desc ? `${desc}: ${clip(cmd, 80)}` : `Ran ${clip(cmd, 80)}`;
+      const wait = waitWords(cmd, desc);
+      return { kind: "run", line, doing: wait ?? (desc || `Running ${cmdWords(cmd)}`), waiting: Boolean(wait) };
+    }
+    case "search_web": return { kind: "web", line: `Searched the web for “${clip(a.query, 60)}”`, doing: `Searching the web for “${clip(a.query, 40)}”` };
+    case "grep_search": case "find_by_name": return { kind: "search", line: `Searched for “${clip(a.Query ?? a.Pattern ?? a.query ?? a.pattern, 50)}”`, doing: "Searching" };
+    case "invoke_subagent": return { kind: "agent", line: `Asked a helper: ${clip(a.Role ?? a.Prompt, 70)}`, doing: a.Role ? `Waiting for ${clip(a.Role, 50)}` : "Waiting for a helper", waiting: true };
+    case "update_steps": return { kind: "plan", line: "Updated its plan", doing: "Planning" };
+    case "ask_question": return null;
+  }
+  return { kind: "tool", line: `Used ${name}`, doing: `Using ${name}` };
+}
+
+function opencodeStep(name, input = {}) {
+  const a = input && typeof input === "object" ? input : {};
+  switch (name) {
+    case "read": return { kind: "read", line: `Read ${short(a.filePath ?? a.path)}`, doing: `Reading ${base(a.filePath ?? a.path)}` };
+    case "edit": case "write": case "patch": return { kind: "edit", line: `${name === "write" ? "Wrote" : "Edited"} ${short(a.filePath ?? a.path)}`, doing: `Editing ${base(a.filePath ?? a.path)}` };
+    case "bash": {
+      const cmd = String(a.command ?? "");
+      const desc = a.description ? String(a.description) : "";
+      const line = desc ? `${desc}: ${clip(cmd, 80)}` : `Ran ${clip(cmd, 80)}`;
+      const wait = waitWords(cmd, desc);
+      return { kind: "run", line, doing: wait ?? (desc || `Running ${cmdWords(cmd)}`), waiting: Boolean(wait) };
+    }
+    case "grep": case "glob": return { kind: "search", line: `Searched for “${clip(a.pattern, 50)}”`, doing: "Searching" };
+    case "webfetch": case "websearch": return { kind: "web", line: `Opened ${clip(a.url ?? a.query, 80)}`, doing: "Reading the web" };
+    case "task": return { kind: "agent", line: `Asked a helper: ${clip(a.description, 70)}`, doing: "Waiting for a helper", waiting: true };
+    case "todowrite": return { kind: "plan", line: "Updated its plan", doing: "Planning" };
+  }
+  return { kind: "tool", line: `Used ${name}`, doing: `Using ${name}` };
 }
 
 // A Codex call's shell command(s), as one text (sendsOf reads it), else "".
@@ -1106,7 +1222,10 @@ export class Conversation {
       }
       const l = parse(r.data);
       if (!l || typeof l !== "object") continue;
-      if (this.kind === "codex") this.codex(l, r.off); else this.claude(l, r.off);
+      if (this.kind === "codex") this.codex(l, r.off);
+      else if (this.kind === "agy") this.agy(l, r.off);
+      else if (this.kind === "opencode") this.opencode(l, r.off);
+      else this.claude(l, r.off);
     }
   }
 
@@ -1354,6 +1473,112 @@ export class Conversation {
       this.closeAsyncQuestions(p.turn_id);
       this.recapping = false;
       for (const h of this.helpers.values()) if (h.untilTurn) h.done = true;
+      this.open.clear();
+      this.waits.clear();
+      this.waiting = false;
+      this.doing = null;
+    }
+  }
+
+  agy(l, off) {
+    const at = time(l.created_at);
+    if (l.type === "USER_INPUT") {
+      let raw = String(l.content ?? "");
+      const req = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/.exec(raw);
+      if (req) raw = req[1];
+      else raw = raw.replace(/<ADDITIONAL_METADATA>[\s\S]*$/m, "").trim();
+      if (!raw || raw.startsWith("<SYSTEM_MESSAGE>")) return;
+      const u = cleanUser(raw);
+      if (u) this.user(`u${off}`, { ...u, at });
+      return;
+    }
+    if (l.type === "PLANNER_RESPONSE") {
+      this.open.clear();
+      this.waits.clear();
+      this.waiting = false;
+      const used = (l.input_tokens ?? 0) + (l.cache_read_tokens ?? 0) + (l.output_tokens ?? 0);
+      if (l.model || used) {
+        this.meta = { ...this.meta, ...(l.model ? { model: l.model } : {}), ...(used ? { used } : {}), window: 1000000, at };
+      }
+      if (l.thinking && !l.content && !(Array.isArray(l.tool_calls) && l.tool_calls.length)) {
+        this.doing = "Thinking";
+      }
+      if (typeof l.content === "string" && l.content.trim()) {
+        const said = this.agentText(l.content);
+        const sg = this.takeSuggest();
+        if (said) {
+          this.push({ kind: this.recapping ? "recap" : "agent", id: `a${off}`, text: said, at, ...(this.recapping ? {} : sg) });
+        }
+        this.doing = null;
+      }
+      if (Array.isArray(l.tool_calls)) {
+        l.tool_calls.forEach((tc, i) => {
+          const name = String(tc?.name ?? "");
+          const args = tc?.args ?? {};
+          const cid = `ag${off}:${i}`;
+          if (name === "ask_question") {
+            const qs = Array.isArray(args.questions) ? args.questions : [];
+            const text = qs.map((q) => q?.question).filter(Boolean).join("\n\n");
+            if (text) this.asked(cid, { kind: "ask", id: `q${off}:${i}`, text });
+            this.open.set(cid, "Asking you something");
+            this.doing = "Asking you something";
+            return;
+          }
+          const st = agyStep(name, args);
+          if (st) { st.at = at || Date.now(); this.step(cid, off, st); }
+          if (name === "run_command") {
+            const cmd = String(args.CommandLine ?? args.command ?? "");
+            if (ARTIFACT.test(cmd)) this.push({ kind: "artifact", id: `art${off}:${i}`, at });
+            this.sent(cmd, off, at, cid);
+          }
+        });
+      }
+    }
+  }
+
+  opencode(l, off) {
+    const at = Number(l.time_created) || 0;
+    const data = l.data && typeof l.data === "object" ? l.data : {};
+    if (l.type === "user") {
+      const text = String(data.text ?? "").trim();
+      if (!text) return;
+      const u = cleanUser(text);
+      if (u) this.user(`u${off}`, { ...u, at });
+      return;
+    }
+    if (l.type === "assistant") {
+      if (data.model?.id) {
+        const model = data.model.providerID ? `${data.model.providerID}/${data.model.id}` : data.model.id;
+        this.meta = { ...this.meta, model, at };
+      }
+      const parts = Array.isArray(l.parts) ? l.parts : [];
+      parts.forEach((part, i) => {
+        if (!part || typeof part !== "object") return;
+        if (part.type === "reasoning" && !this.open.size) {
+          this.doing = "Thinking";
+        } else if (part.type === "text" && typeof part.text === "string" && part.text.trim()) {
+          const said = this.agentText(part.text);
+          const sg = this.takeSuggest();
+          if (said) this.push({ kind: this.recapping ? "recap" : "agent", id: `a${off}:${i}`, text: said, at, ...(this.recapping ? {} : sg) });
+        } else if (part.type === "tool") {
+          const cid = String(part.id ?? `oc${off}:${i}`);
+          const name = String(part.name ?? "tool");
+          const input = part.state?.input ?? {};
+          const st = opencodeStep(name, input);
+          if (st) { st.at = at || Date.now(); this.step(cid, off, st); }
+          if (name === "bash") {
+            const cmd = String(input.command ?? "");
+            if (ARTIFACT.test(cmd)) this.push({ kind: "artifact", id: `art${off}:${i}`, at });
+            this.sent(cmd, off, at, cid);
+          }
+          const status = part.state?.status;
+          if (status === "completed" || status === "error") this.done(cid, off);
+        }
+      });
+      return;
+    }
+    if (l.type === "idle") {
+      this.recapping = false;
       this.open.clear();
       this.waits.clear();
       this.waiting = false;

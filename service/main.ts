@@ -321,7 +321,7 @@ const readDefaults = async () => {
   try {
     let check: any = {};
     try { check = JSON.parse(readFileSync(where()["cli-check"], "utf8"))?.machines?.[""] ?? {}; } catch {}
-    settings.choices = SC.choicesFrom(await compat.agents!.ownDefaults(), { claude: check.claude !== "missing", codex: check.codex !== "missing" }, SC.codexPermOf(readSettings()));
+    settings.choices = SC.choicesFrom(await compat.agents!.ownDefaults(), { claude: check.claude !== "missing", codex: check.codex !== "missing", agy: check.agy !== "missing", opencode: check.opencode !== "missing" }, SC.codexPermOf(readSettings()));
     model.rebuild();
   } catch {}
 };
@@ -773,7 +773,7 @@ async function doAction(body: any): Promise<Response> {
     try {
       let check: any = {};
       try { check = JSON.parse(readFileSync(where()["cli-check"], "utf8"))?.machines?.[machine ?? ""] ?? {}; } catch {}
-      return json({ ok: true, catalog: catalogOf(machine ?? me?.host ?? "", (await compat.agents!.choices(machine)) as any[], { claude: check.claude !== "missing", codex: check.codex !== "missing" }) });
+      return json({ ok: true, catalog: catalogOf(machine ?? me?.host ?? "", (await compat.agents!.choices(machine)) as any[], { claude: check.claude !== "missing", codex: check.codex !== "missing", agy: check.agy !== "missing", opencode: check.opencode !== "missing" }) });
     } catch (err) { return json({ ok: false, error: (err as Error).message }); }
   }
   // a screen's own actions: Take over, Hand back (or "I'm done"), Skip, a screenshot kept, Open on the desktop instead
@@ -901,7 +901,7 @@ async function doAction(body: any): Promise<Response> {
         return json(r?.code === 0 ? { ok: true } : { ok: false, error: "Couldn't stop it there now. Try again." });
       }
       // Extra flags (#1222): shepherdr-task checks them and says how it keeps them (a list); "none": none, empty: the level above's
-      const fl = /^tasks\.(claude|codex)_flags$/.exec(body.key);
+      const fl = /^tasks\.(claude|codex|agy|opencode)_flags$/.exec(body.key);
       if (fl && value !== null) value = /^\s*none\s*$/i.test(value) ? "[]" : value.trim() ? JSON.stringify(await checkFlags(fl[1], value)) : null;
       // Base branch: checked before it's saved, here or on origin as git last fetched it
       if (body.key === "tasks.base" && value?.trim()) {

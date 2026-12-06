@@ -12,7 +12,7 @@ export const CLEAN_ENV = `for v in $(env | sed -nE 's/^(CLAUDECODE|CLAUDE_PID|CL
 // Where agent CLIs install, after the holder's own PATH (which keeps its order): a holder started over ssh, as on a
 // linked Mac, has only /usr/bin:/bin:/usr/sbin:/sbin, and claude's native installer, hc and shepherdr-task live in
 // ~/.local/bin, Homebrew's in /opt/homebrew/bin or /usr/local/bin (GitHub #839: "exec: claude: not found").
-export const AGENT_PATH = `PATH="\${PATH:+$PATH:}$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"; export PATH;`;
+export const AGENT_PATH = `PATH="\${PATH:+$PATH:}$HOME/.local/bin:$HOME/.opencode/bin:/opt/homebrew/bin:/usr/local/bin"; export PATH;`;
 
 /** A template's `command:` (run by hc under sh -c) that clears those first, finds the agent where it installs, then
  *  execs the command (so the terminal's program is the agent, never sh: on dash the shell would otherwise stay). An

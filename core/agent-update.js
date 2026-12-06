@@ -6,6 +6,8 @@
 export const UPDATERS = {
   claude: { name: "Claude Code", pkg: "@anthropic-ai/claude-code", update: ["claude", "update"] },
   codex: { name: "Codex", pkg: "@openai/codex", update: ["codex", "update"] },
+  agy: { name: "Antigravity", pkg: null, update: ["agy", "update"] },
+  opencode: { name: "OpenCode", pkg: null, update: ["opencode", "upgrade"] },
 };
 
 /** the version a CLI's --version prints ("2.1.332 (Claude Code)", "codex-cli 0.163.0"), else null */

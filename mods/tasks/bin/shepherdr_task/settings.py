@@ -15,7 +15,7 @@ from . import flags as FLAGS
 
 
 # What each agent key starts by default. Unknown keys run as themselves; --argv overrides.
-AGENTS = {"claude": ["claude"], "codex": ["codex", "--no-daemon"]}
+AGENTS = {"claude": ["claude"], "codex": ["codex", "--no-daemon"], "agy": ["agy"], "opencode": ["opencode"]}
 
 
 # ---- the person's settings ------------------------------------------------------------------
@@ -31,7 +31,7 @@ OLD_INSTRUCTIONS = os.path.join(HOME, ".herdr", "instructions")
 ASSISTANT_TEMPLATES = ("assistant", "coordinator")  # "coordinator": Assistants started before the rename
 DEFAULTS = {"tasks": {"merge": "ask", "review_rounds": 0, "must_fix": "major", "worktrees": True,
                       "start_notes": "", "finish_notes": "", "archive_after": 7, "proof": True, "base": "", "branch": "",
-                      "worktree_root": "", "setup": "", "accept_command": "", "claude_flags": [], "codex_flags": []},
+                      "worktree_root": "", "setup": "", "accept_command": "", "claude_flags": [], "codex_flags": [], "agy_flags": [], "opencode_flags": []},
             "automations": {"enabled": True}, "worker": {}, "reviewer": {}, "coordinator": {},
             "agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr"}}
 LEVELS = ["blocker", "major", "minor"]
@@ -236,14 +236,46 @@ def argv_for(pick):
         elif perm:
             a += ["-s", "workspace-write", "-a", "on-request"]
         return a
+    if agent == "agy":
+        a = ["agy", *extra]
+        if pick.get("model"):
+            a += ["--model", pick["model"]]
+        if pick.get("effort"):
+            a += ["--effort", pick["effort"]]
+        perm = PERM_ACROSS["agy"].get(pick.get("perm"), pick.get("perm"))
+        if perm == "bypassPermissions":
+            a.append("--dangerously-skip-permissions")
+        elif perm and perm != "manual":
+            a += ["--mode", perm]
+        return a
+    if agent == "opencode":
+        perm = PERM_ACROSS["opencode"].get(pick.get("perm"), pick.get("perm"))
+        use_mini = bool(pick.get("model") or perm == "plan")
+        a = ["opencode", "mini", *extra] if use_mini else ["opencode", *extra]
+        if pick.get("model"):
+            a += ["--model", pick["model"]]
+        if perm == "plan":
+            a += ["--agent", "plan"]
+        elif perm == "auto" and not use_mini:
+            a.append("--auto")
+        return a
     return [agent] if agent else None
 
 
 # Permission modes as each CLI has them, and a mode carried to the other CLI when a task's agent
 # changes: its nearest mode there, else that CLI's default (core/agents.js PERM_ACROSS, #758, #1219).
-PERMS = {"claude": ("manual", "auto", "acceptEdits", "plan", "bypassPermissions"), "codex": ("read-only", "auto", "approve", "full")}
-PERM_ACROSS = {"claude": {"read-only": "plan", "auto": "auto", "approve": "auto", "full": "bypassPermissions"},
-               "codex": {"plan": "read-only", "auto": "auto", "acceptEdits": "auto", "bypassPermissions": "full"}}
+PERMS = {
+    "claude": ("manual", "auto", "acceptEdits", "plan", "bypassPermissions"),
+    "codex": ("read-only", "auto", "approve", "full"),
+    "agy": ("manual", "auto", "accept-edits", "plan", "bypassPermissions"),
+    "opencode": ("manual", "auto", "plan"),
+}
+PERM_ACROSS = {
+    "claude": {"read-only": "plan", "auto": "auto", "approve": "auto", "accept-edits": "acceptEdits", "full": "bypassPermissions"},
+    "codex": {"plan": "read-only", "auto": "auto", "acceptEdits": "auto", "accept-edits": "auto", "bypassPermissions": "full"},
+    "agy": {"read-only": "plan", "auto": "auto", "approve": "auto", "acceptEdits": "accept-edits", "full": "bypassPermissions"},
+    "opencode": {"read-only": "plan", "plan": "plan", "auto": "auto", "approve": "auto", "acceptEdits": "auto", "accept-edits": "auto", "bypassPermissions": "auto", "full": "auto"},
+}
 PERM_DEFAULT = {"codex": "auto"}
 
 
@@ -273,10 +305,16 @@ def argv_perm(argv):
         return "full"
     if "--approve-for-me" in argv or "--not-so-yolo" in argv:
         return "approve"
+    if "--auto" in argv:
+        return "auto"
     for i, a in enumerate(argv[:-1]):
         nxt = argv[i + 1]
         if a == "--permission-mode":
             return "manual" if nxt == "default" else nxt
+        if a == "--mode":
+            return "manual" if nxt == "default" else nxt
+        if a == "--agent" and nxt == "plan":
+            return "plan"
         if a in ("-s", "--sandbox"):
             return {"read-only": "read-only", "workspace-write": "auto", "danger-full-access": "full"}.get(nxt)
     return None
@@ -320,8 +358,8 @@ def worker_pick(s, task, space=None, agent=None):
 def require_task_cli(key, role="Agent"):
     if not isinstance(key, str) or key not in AGENTS:
         setting = role.lower()
-        raise Fail(f"Unknown {role} {key!r}. Choose Claude Code or Codex in Settings › Tasks, "
-                   f"or set this task with shepherdr-task edit <task> --set {setting}=claude (or {setting}=codex).")
+        raise Fail(f"Unknown {role} {key!r}. Choose Claude Code, Codex, Antigravity or OpenCode in Settings › Tasks, "
+                   f"or set this task with shepherdr-task edit <task> --set {setting}=claude (or codex, agy, opencode).")
 
 
 def reviewer_pick(s, t, space=None):
@@ -587,8 +625,8 @@ def cli_here(kind):
     return (((read_checks().get("machines") or {}).get("") or {}).get(kind))
 
 
-CLI_NAMES = {"claude": "Claude Code", "codex": "Codex"}
-LOGIN = {"claude": "claude auth login", "codex": "codex login"}
+CLI_NAMES = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity", "opencode": "OpenCode"}
+LOGIN = {"claude": "claude auth login", "codex": "codex login", "agy": "agy", "opencode": "opencode auth login"}
 
 
 def check_automatic_agent(argv):
@@ -727,6 +765,13 @@ def reviewer_command(who, model=None, effort=None, folder=None, fast=None):
             a += tier_args(who, fast)
         # #1131: hc run gives it hc's environment, not the worker's: the worker's own Claude profile, when it has one
         return (cli_env(who) or "env ") + CLAUDE_PROFILE + shlex.join(a)
+    elif who == "agy":
+        a = ["agy", "--mode", "plan"]
+        a += ["--model", model] if model else []
+        a += ["--effort", effort] if effort else []
+    elif who == "opencode":
+        a = ["opencode", "mini", "--agent", "plan"]
+        a += ["--model", model] if model else []
     else:
         return None
     # #1228: hc run starts it with a bare PATH; its folders (nvm's, with node) go first, the worker's PATH after

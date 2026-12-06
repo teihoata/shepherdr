@@ -135,6 +135,11 @@ def session_of(pid):
             m = re.search(r"/rollout-.*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$", f)
             if m and not subagent_rollout(f):
                 return m.group(1), f
+            m = re.search(r"/antigravity-cli/(?:presence|conversations)/([0-9a-fA-F-]{36})\.(?:lock|db)$", f)
+            if m:
+                sid = m.group(1)
+                tr = os.path.join(HOME, ".gemini", "antigravity-cli", "brain", sid, ".system_generated", "logs", "transcript.jsonl")
+                return sid, tr if os.path.isfile(tr) else None
     return None, None
 
 
@@ -233,6 +238,12 @@ def log_by_session(kind, sid):
     import glob
     if kind == "codex":
         found = glob.glob(os.path.join(HOME, ".codex", "sessions", "*", "*", "*", f"rollout-*{sid}.jsonl"))
+    elif kind == "agy":
+        f = os.path.join(HOME, ".gemini", "antigravity-cli", "brain", sid, ".system_generated", "logs", "transcript.jsonl")
+        found = [f] if os.path.isfile(f) else []
+    elif kind == "opencode":
+        db = os.path.join(HOME, ".local", "share", "opencode", "opencode.db")
+        found = [f"{db}#{sid}"] if os.path.isfile(db) else []
     else:
         found = [f for h in claude_homes() for f in glob.glob(os.path.join(h, "projects", "*", sid + ".jsonl"))]
     return found[0] if found else None
@@ -245,9 +256,11 @@ def find_log(a, ref, folders, taken=()):
     every day's rollouts), that ran in one of `folders`: another task's reviewer whose prompt names
     this task is not its log (#1433)."""
     import glob
-    kind = "codex" if a.get("agent") == "codex" else "claude"
+    kind = a.get("agent") if a.get("agent") in ("claude", "codex", "agy", "opencode") else "claude"
     if a.get("session"):
         return log_by_session(kind, a["session"])
+    if kind == "opencode":
+        return None
     at = a.get("at")
     if not at:
         return None
@@ -256,6 +269,8 @@ def find_log(a, ref, folders, taken=()):
         import datetime
         days = {datetime.date.fromtimestamp((at + d) / 1000) for d in (-86400000, 0, 86400000)}
         files = [f for day in days for f in glob.glob(os.path.join(HOME, ".codex", "sessions", f"{day:%Y}", f"{day:%m}", f"{day:%d}", "rollout-*.jsonl"))]
+    elif kind == "agy":
+        files = glob.glob(os.path.join(HOME, ".gemini", "antigravity-cli", "brain", "*", ".system_generated", "logs", "transcript.jsonl"))
     else:
         files = [f for h in claude_homes() for d in dict.fromkeys(x for x in folders if x) for f in glob.glob(os.path.join(project_dir(d, h), "*.jsonl"))]
     named = re.compile(rf"(?<![\w-]){re.escape(ref)}(?![\w-])")

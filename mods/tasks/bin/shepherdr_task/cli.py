@@ -454,7 +454,7 @@ def main():
     auto_cmd("resume", "let it fire again (--space <id> --all: every schedule of a space)", id="maybe")
     c = sub.add_parser("flags", help="check extra flags for a task's agent (#1222) and print them as Shepherdr keeps them: "
                        "only real Claude Code or Codex flags, none Shepherdr sets itself")
-    c.add_argument("--agent", default="claude", choices=["claude", "codex"], help="the CLI they're for (default: claude)")
+    c.add_argument("--agent", default="claude", choices=["claude", "codex", "agy", "opencode"], help="the CLI they're for (default: claude)")
     c.add_argument("--json", action="store_true")
     c.add_argument("words", nargs=argparse.REMAINDER, help="the flags, after -- (e.g. -- --advisor opus), or as one quoted line")
     c.set_defaults(fn=cmd_flags)

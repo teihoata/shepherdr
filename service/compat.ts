@@ -24,7 +24,7 @@ import type { QueuedQuestion } from "./codex-queue.ts";
 const { SCREEN, TRUST, trustOf } = SCc as any;
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-const CLI_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
+const CLI_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode" };
 import * as MNc from "../core/menus.js";
 const { machineLabel } = MNc as any;
 import { HOME, appHome } from "./paths.ts";
@@ -303,7 +303,7 @@ export class Compat {
     const s = this.spaceList.find((x) => placeKey(x.id) === key);
     if (!s || s.assistant || !(this.agents as any)?.fresh) return null;
     const f = (this.agents as any).fresh(s.machine ?? null, this.assistantPick?.(s.id) ?? null);
-    const kind = f.sel.agent === "codex" ? "codex" : "claude";
+    const kind = ["claude", "codex", "agy", "opencode"].includes(f.sel.agent) ? f.sel.agent : "claude";
     return { key, fresh: true, messages: [], cli: kind, working: false,
       agent: { kind, words: f.words, speed: f.sel.fast === "ultrafast" ? "ultrafast" : f.sel.fast ? "fast" : "normal", ...(f.sel.perm ? { perm: f.sel.perm } : {}), planned: { ...(f.sel.model ? { model: f.sel.model } : {}), ...(f.label ? { modelLabel: f.label } : {}), ...(f.effort ? { effort: f.effort } : {}) } } } as Chat;
   }
@@ -318,7 +318,7 @@ export class Compat {
       const t: any = (this as any).terminalsOf?.(addr);
       if (!t) return;
       const kind = kindOfTerm(t) ?? JSON.parse(t.labels?.["shepherdr.resume"] || "{}").kind;
-      if (kind !== "claude" && kind !== "codex") return;
+      if (kind !== "claude" && kind !== "codex" && kind !== "agy" && kind !== "opencode") return;
       const { flags: _, ...agent } = this.agentNow(kind, t, this.reader?.(addr)?.conv?.meta, machine, addr);
       return agent;
     } catch { return undefined; }
@@ -332,7 +332,7 @@ export class Compat {
       return this.freshChat(key)?.agent ?? null;
     } catch { return null; }
   }
-  agents: { info(addr: string, reader: any): Promise<unknown>; restart(addr: string, reader: any, pick: any, route?: ReturnType<Compat["taskOf"]>): Promise<string>; revive?(addr: string, reader: any): Promise<string>; choices(machine: string | null): Promise<unknown>; ownDefaults(): Promise<{ claude: unknown; codex: unknown }> } | null = null;
+  agents: { info(addr: string, reader: any): Promise<unknown>; restart(addr: string, reader: any, pick: any, route?: ReturnType<Compat["taskOf"]>): Promise<string>; revive?(addr: string, reader: any): Promise<string>; choices(machine: string | null): Promise<unknown>; ownDefaults(): Promise<Record<string, unknown>> } | null = null;
 
   /** Agents' secret asks (service/secrets.ts), set by main. */
   secrets: { asks(): { address: string; name: string; why: string; id: string; at: number }[]; endsOf?(address: string): { id: string; name: string; at: number; how: string }[] } | null = null;
@@ -397,7 +397,7 @@ export class Compat {
     if (!key.startsWith("p:")) return null;
     const space = key.slice(2).replace(":", "/");
     const h = this.shared?.value("chat.history")?.[space];
-    if (!h || typeof h.path !== "string" || !h.path.startsWith("/") || !["claude", "codex"].includes(h.kind)) return null;
+    if (!h || typeof h.path !== "string" || !h.path.startsWith("/") || !["claude", "codex", "agy", "opencode"].includes(h.kind)) return null;
     const machine = space.includes("/") ? space.split("/")[0] : "";
     return `log:${machine}|${h.kind}|${h.path}`;
   }
@@ -973,6 +973,6 @@ export class Compat {
       : !reader.pinned && (!t || t.state !== "live") && !items.length ? "ended" : null;
     const failed = failedOf(addr);
     const settingsUpdate = (this.agents as any)?.phase?.(key);
-    return { key, messages, ...(settingsUpdate ? { settingsUpdate } : {}), ...(failed.length ? { failed } : {}), ...head, ...under, ...(note ? { note } : {}), ...(bgNote && !notice ? { bgNote } : {}), ...(notice ? { notice } : {}), ...(agent ? { agent } : {}), ...(jobs.length ? { jobs } : {}), working: st === "working", cli: reader.kind === "codex" ? "codex" : "claude", ...(reader.pinned || (t && t.state !== "live") ? { finished: true } : {}) };
+    return { key, messages, ...(settingsUpdate ? { settingsUpdate } : {}), ...(failed.length ? { failed } : {}), ...head, ...under, ...(note ? { note } : {}), ...(bgNote && !notice ? { bgNote } : {}), ...(notice ? { notice } : {}), ...(agent ? { agent } : {}), ...(jobs.length ? { jobs } : {}), working: st === "working", cli: ["claude", "codex", "agy", "opencode"].includes(reader.kind) ? reader.kind : "claude", ...(reader.pinned || (t && t.state !== "live") ? { finished: true } : {}) };
   }
 }

@@ -86,7 +86,7 @@ const SPEEDS = { regular: 'Standard', fast: 'Fast', ultrafast: 'Ultra-fast' }
 type Speed = keyof typeof SPEEDS
 const speedOf = (p: Pick): Speed => p.fast === 'ultrafast' ? 'ultrafast' : p.fast ? 'fast' : 'regular'
 const tiersOf = (m?: CatalogModel) => ['regular', ...(['fast', 'ultrafast'] as const).filter((tier) => m?.speeds?.includes(tier))] as const
-const NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' }
+const NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', pi: 'Pi' }
 
 /** the words a pick shows: the agent's and model's own names once the catalog has them */
 export function pickWords(p: Pick, cat?: Catalog) {

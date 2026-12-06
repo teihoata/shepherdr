@@ -39,7 +39,7 @@ export function inFront(k) {
   if (!name) return null;
   if (SHELL.test(name)) return runsCommand(fg?.argv) ? "agent" : "shell";
   const kind = k.labels?.["shepherdr.agent"];
-  if ((kind === "claude" || kind === "codex") && !name.startsWith(kind) && !RUNTIMES.has(name) && !/^\d/.test(name)) return "other";
+  if ((kind === "claude" || kind === "codex" || kind === "agy" || kind === "opencode") && !name.startsWith(kind) && !RUNTIMES.has(name) && !/^\d/.test(name)) return "other";
   return "agent";
 }
 

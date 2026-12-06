@@ -7,7 +7,7 @@ import { confirm } from '@client/overlay.tsx'
 import { IB } from '@client/ui.tsx'
 import type { Chat } from '@shared/types.ts'
 
-const NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex' }
+const NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' }
 
 /** what a chat's agent can update to, and its name; null when there is nothing to update */
 export function updateOf(chat: Chat | undefined): { name: string; to: string } | null {

@@ -87,8 +87,38 @@ CODEX_KEYS = {"model": f"{_SET} model: use --model", "model_reasoning_effort": f
               "approval_policy": _PERM, "approvals_reviewer": _PERM + ": pick Approve for me there", "projects": "review project trust in Codex",
               "hooks": "Shepherdr sets the chat's question card's hook itself"}
 
-TABLES = {"claude": (CLAUDE, CLAUDE_SHORT, CLAUDE_REFUSED), "codex": (CODEX, CODEX_SHORT, CODEX_REFUSED)}
-NAMES = {"claude": "Claude Code", "codex": "Codex"}
+AGY = {"--add-dir": ONE, "--agent": ONE, "--log-file": ONE, "--new-project": N, "--project": ONE,
+       "--remote-agent": N, "--remote-control": N, "--sandbox": N, "--settings": ONE}
+AGY_SHORT = {"-r": "--resume", "-c": "--continue", "-i": "--prompt-interactive", "-p": "--print"}
+AGY_REFUSED = {
+    "--model": f"{_SET} model: use --model (or --set model=...)",
+    "--effort": f"{_SET} effort: use --effort (or --set effort=...)",
+    "--mode": "Shepherdr sets the permission mode from Settings › Agents (Task agent)",
+    "--dangerously-skip-permissions": "Shepherdr sets the permission mode from Settings › Agents (Task agent): pick Full access there",
+    "--resume": "Shepherdr resumes the task's own session itself",
+    "--conversation": "Shepherdr resumes the task's own session itself",
+    "--continue": "Shepherdr resumes the task's own session itself",
+    "--print": "a task's agent runs interactively", "--prompt": "a task's agent runs interactively",
+}
+
+OPENCODE = {"--standalone": N, "--server": ONE, "--log-level": ONE, "--print-logs": N}
+OPENCODE_SHORT = {"-m": "--model", "-s": "--session", "-c": "--continue", "-p": "--prompt", "-h": "--help", "-v": "--version"}
+OPENCODE_REFUSED = {
+    "--model": f"{_SET} model: use --model (or --set model=...)",
+    "--auto": "Shepherdr sets the permission mode from Settings › Agents (Task agent)",
+    "--agent": "Shepherdr sets the permission mode from Settings › Agents (Task agent)",
+    "--session": "Shepherdr resumes the task's own session itself",
+    "--continue": "Shepherdr resumes the task's own session itself",
+    "--help": "it exits before the agent starts", "--version": "it exits before the agent starts",
+}
+
+TABLES = {
+    "claude": (CLAUDE, CLAUDE_SHORT, CLAUDE_REFUSED),
+    "codex": (CODEX, CODEX_SHORT, CODEX_REFUSED),
+    "agy": (AGY, AGY_SHORT, AGY_REFUSED),
+    "opencode": (OPENCODE, OPENCODE_SHORT, OPENCODE_REFUSED),
+}
+NAMES = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity", "opencode": "OpenCode"}
 
 _help = {}
 
@@ -116,7 +146,7 @@ def help_flags(agent):
 def parse(agent, given):
     """The flags `given` (a shell line or a list of words) for agent's CLI, normalized; Fail says what's wrong."""
     if agent not in TABLES:
-        raise Fail(f"Extra flags are for Claude Code and Codex, not {agent}.")
+        raise Fail(f"Extra flags are for Claude Code, Codex, Antigravity and OpenCode, not {agent}.")
     known, short, refused = TABLES[agent]
     if isinstance(given, str):
         try:

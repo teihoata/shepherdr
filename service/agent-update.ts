@@ -55,7 +55,7 @@ export class Updates {
    *  Never waits: what isn't known yet is read in the background and the chats are told. */
   available(kind: string, t: any, meta: any, machine: string | null): string | null {
     const u = UPDATERS[kind];
-    if (!u || !t || t.state !== "live") return null;
+    if (!u || !u.pkg || !t || t.state !== "live") return null;
     const inst = this.kept(this.installed, `${machine ?? ""}|${kind}`, TEN_MIN, () => this.readInstalled(kind, machine));
     if (!inst) return null;
     const latest = this.kept(this.latest, `${u.pkg}@${inst.channel}`, HOUR, () => this.readLatest(u.pkg, inst.channel));

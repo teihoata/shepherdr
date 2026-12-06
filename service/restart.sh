@@ -18,7 +18,7 @@ old=$1 argv=${2:-}
 # #1431: a herdr-core started outside a login shell (launchd, ssh) runs this, and each terminal it starts, with only
 # /usr/bin:/bin: hc, jq and the agent CLIs are looked for where they install too, after its own PATH. The same line
 # as core/clean-env.js AGENT_PATH (test_restart keeps them equal); the new agent's command gets it as well.
-apath='PATH="${PATH:+$PATH:}$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"; export PATH;'
+apath='PATH="${PATH:+$PATH:}$HOME/.local/bin:$HOME/.opencode/bin:/opt/homebrew/bin:/usr/local/bin"; export PATH;'
 eval "$apath"
 # Another machine's agent (<machine>/<address>): this script runs there (its logs, templates and hc are
 # that machine's), carried over hc like any cross-machine command; the new address comes back as
@@ -85,7 +85,7 @@ if [ -z "${SHEPHERDR_RESTART_FRESH:-}" ] && [ "$app" = claude-code ] && [ -n "$p
   [ -n "$sid" ] && log=$(find "$cfg/projects" -name "$sid.jsonl" 2>/dev/null | head -1)
 fi
 if [ -z "${SHEPHERDR_RESTART_FRESH:-}" ] && [ -z "$log" ] && [ -n "$created" ]; then
-  log=$(find "$HOME/.claude/projects" "$HOME/.codex/sessions" "$HOME/.pi/agent/sessions" "$HOME/.local/share/opencode" \
+  log=$(find "$HOME/.claude/projects" "$HOME/.codex/sessions" "$HOME/.gemini/antigravity-cli/brain" "$HOME/.pi/agent/sessions" "$HOME/.local/share/opencode" \
       -type f \( -name '*.jsonl' -o -name '*.json' \) -newermt "@$((created / 1000))" 2>/dev/null \
     | xargs -r grep -l -F "\"$cwd\"" 2>/dev/null | xargs -r ls -t 2>/dev/null | head -1)
 fi
