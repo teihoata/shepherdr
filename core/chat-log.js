@@ -35,11 +35,11 @@ for p in "$pid" $(kids "$pid"); do
     echo "pending"; exit 0
   elif [ "$kind" = agy ]; then
     if [ -d "/proc/$p/fd" ]; then
-      id=$(for d in /proc/$p/fd/*; do readlink "$d"; done 2>/dev/null | sed -nE 's|.*/antigravity-cli/(presence|conversations)/([0-9a-fA-F-]{36})\\.(lock|db)$|\\2|p' | head -n 1)
+      id=$(for d in /proc/$p/fd/*; do readlink "$d"; done 2>/dev/null | sed -nE 's#.*/antigravity-cli/(presence|conversations)/([0-9a-fA-F-]{36})\\.(lock|db)$#\\2#p' | head -n 1)
     else
       lsof=lsof
       command -v lsof >/dev/null 2>&1 || lsof=/usr/sbin/lsof
-      id=$("$lsof" -p "$p" -Fn 2>/dev/null | sed -n 's/^n//p' | sed -nE 's|.*/antigravity-cli/(presence|conversations)/([0-9a-fA-F-]{36})\\.(lock|db)$|\\2|p' | head -n 1)
+      id=$("$lsof" -p "$p" -Fn 2>/dev/null | sed -n 's/^n//p' | sed -nE 's#.*/antigravity-cli/(presence|conversations)/([0-9a-fA-F-]{36})\\.(lock|db)$#\\2#p' | head -n 1)
     fi
     [ -n "$id" ] || continue
     f="$HOME/.gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript.jsonl"
