@@ -5,8 +5,10 @@ import json
 import os
 import platform
 import re
+import secrets
 import shlex
 import shutil
+import string
 import subprocess
 import time
 
@@ -192,6 +194,12 @@ def tier_args(agent, fast):
     return []
 
 
+def opencode_session():
+    """A fresh OpenCode session id, in the shape its own sessions take (ses_…)."""
+    alphabet = string.ascii_letters + string.digits
+    return "ses_" + "".join(secrets.choice(alphabet) for _ in range(22))
+
+
 def argv_for(pick):
     """How to start an agent from a role's settings {agent, model, effort, fast, perm} (or its own
     argv), as the chat's agent picker builds it (mods/chat/agent.js argvFor). None: no setting."""
@@ -258,7 +266,9 @@ def argv_for(pick):
             a += ["--agent", "plan"]
         elif perm == "auto" and not use_mini:
             a.append("--auto")
-        return a
+        # A fresh session, named at launch: `--session <id>` creates it when it does not exist (its
+        # own help's words), so the chat reader binds this process to its own session by cmdline.
+        return a + ["--session", opencode_session()]
     return [agent] if agent else None
 
 

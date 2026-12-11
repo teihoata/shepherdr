@@ -61,7 +61,34 @@ for p in "$pid" $(kids "$pid"); do
         cwd=$("$lsof" -a -p "$p" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)
       fi
       if [ -n "$cwd" ]; then
-        sid=$(python3 -c 'import sqlite3,sys; con=sqlite3.connect(f"file:{sys.argv[1]}?mode=ro",uri=True); r=con.execute("SELECT id FROM session_v2 WHERE directory=? ORDER BY time_updated DESC LIMIT 1",(sys.argv[2],)).fetchone(); print(r[0] if r else "")' "$db" "$cwd" 2>/dev/null)
+        # No --session on the cmdline (launched before exact binding, or by hand): the newest session
+        # this process could own — not a child session (parent_id, from the task tool) and not one
+        # created before the process started (5 s of slack for tick rounding). A resumed or forked
+        # session arrives via --session above, so its older time_created never matters here.
+        sid=$(python3 - "$db" "$cwd" "$p" <<'PYEOF' 2>/dev/null
+import datetime, os, sqlite3, subprocess, sys
+db, cwd, pid = sys.argv[1], sys.argv[2], sys.argv[3]
+start_ms = None
+try:
+    rest = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
+    ticks = int(rest[19])  # field 22 (starttime), after the state field 3
+    btime = 0
+    for line in open("/proc/stat"):
+        if line.startswith("btime "):
+            btime = int(line.split()[1]); break
+    start_ms = int((btime + ticks / os.sysconf("SC_CLK_TCK")) * 1000)
+except Exception:
+    try:
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", pid], capture_output=True, text=True, timeout=5).stdout.strip()
+        start_ms = int(datetime.datetime.strptime(out, "%a %b %d %H:%M:%S %Y").timestamp() * 1000)
+    except Exception:
+        start_ms = None
+since = start_ms - 5000 if start_ms else 0
+con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+r = con.execute("SELECT id FROM session_v2 WHERE directory=? AND parent_id IS NULL AND time_created>=? ORDER BY time_updated DESC LIMIT 1", (cwd, since)).fetchone()
+print(r[0] if r else "")
+PYEOF
+)
       fi
     fi
     [ -n "$sid" ] && { echo "$db#$sid"; exit 0; }
@@ -96,31 +123,59 @@ case "$f" in
   *opencode.db\#*)
     db=$(printf '%s' "$f" | cut -d'#' -f1); sid=$(printf '%s' "$f" | cut -d'#' -f2-)
     [ -f "$db" ] || { echo "missing"; exit 0; }
-    python3 - "$mode" "$db" "$sid" "$3" "$4" <<'PY'
+    python3 - "$mode" "$db" "$sid" "$@" <<'PY'
 import json, sqlite3, sys
 mode, db, sid = sys.argv[1], sys.argv[2], sys.argv[3]
+rest = sys.argv[6:]
 con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
 if not con.execute("SELECT 1 FROM session_v2 WHERE id=?", (sid,)).fetchone():
     print("missing")
     sys.exit(0)
-def load(rows):
+def load(rows, clip=False):
     out = []
     for mid, mtype, seq, tc, data in rows:
         parts = [json.loads(p[0]) for p in con.execute("SELECT data FROM session_part WHERE message_id=? ORDER BY ordinal", (mid,)).fetchall()]
         rec = {"_opencode": True, "id": mid, "type": mtype, "seq": seq, "time_created": tc, "data": json.loads(data), "parts": parts}
-        out.append((seq, json.dumps(rec, separators=(",", ":"))))
+        out.append((seq, js_of(rec) if clip else json.dumps(rec, separators=(",", ":"))))
     return out
+def js_of(rec):
+    js = json.dumps(rec, separators=(",", ":"))
+    if len(js) <= 65536: return js
+    for part in rec.get("parts") or []:
+        st = part.get("state") if isinstance(part, dict) else None
+        content = st.get("content") if isinstance(st, dict) else None
+        if isinstance(content, list):
+            for c in content:
+                if isinstance(c, dict) and isinstance(c.get("text"), str) and len(c["text"]) > 4000:
+                    c["text"] = c["text"][:4000]
+    js = json.dumps(rec, separators=(",", ":"))
+    return js[:65536] if len(js) > 65536 else js
 if mode == "tail":
-    frm = int(sys.argv[4] or 0)
-    mx = con.execute("SELECT COALESCE(MAX(seq), 0) FROM session_message WHERE session_id=?", (sid,)).fetchone()[0]
+    frm = int(rest[0] or 0) if rest else 0
+    allrows = con.execute("SELECT id, type, seq, time_created, data FROM session_message WHERE session_id=? ORDER BY seq", (sid,)).fetchall()
+    mx = allrows[-1][2] if allrows else 0
     if mx < frm: frm = 0
-    rows = con.execute("SELECT id, type, seq, time_created, data FROM session_message WHERE session_id=? AND seq>? ORDER BY seq", (sid, frm)).fetchall()
-    print(f"T {mx} {frm} {mx}")
+    # Parts land and grow after their message row exists, so the newest few messages are re-read on
+    # every tail (the reader replaces the same seq with fuller words) whatever frm says.
+    eff = min(frm, allrows[max(0, len(allrows) - 8)][2] - 1) if allrows else frm
+    rows = [r for r in allrows if r[2] > eff]
+    # And the tail never advances past an assistant message still streaming (no finish yet) among
+    # those newest few: it is re-read until it ends. An older unfinished one (a stream that died)
+    # falls out of the window and no longer holds the tail back.
+    end = mx
+    for r in allrows[-8:]:
+        if r[1] != "assistant": continue
+        try: fin = json.loads(r[4]).get("finish")
+        except Exception: fin = None
+        if not fin:
+            end = min(end, r[2] - 1)
+            break
+    print(f"T {mx} {frm} {end}")
     for seq, js in load(rows):
         print(f"{seq}\tJ\t{js}")
 elif mode == "page":
-    before = int(sys.argv[4] or 999999999999999)
-    want = int(sys.argv[5] or 200)
+    before = int(rest[0] or 999999999999999) if rest else 999999999999999
+    want = int(rest[1] or 200) if len(rest) > 1 else 200
     rows = con.execute("SELECT id, type, seq, time_created, data FROM session_message WHERE session_id=? AND seq<? ORDER BY seq DESC LIMIT ?", (sid, before, want)).fetchall()
     rows.reverse()
     start = rows[0][2] if rows else 0
@@ -129,6 +184,13 @@ elif mode == "page":
     print(f"P {start if has_earlier else 0} {end}")
     for seq, js in load(rows):
         print(f"{seq}\tJ\t{js}")
+elif mode == "results":
+    for arg in rest:
+        try: off = int(arg)
+        except ValueError: continue
+        print(f"\x1e{off}")
+        row = con.execute("SELECT id, type, seq, time_created, data FROM session_message WHERE session_id=? AND seq=?", (sid, off)).fetchone()
+        print(load([row], clip=True)[0][1] if row else "")
 PY
     exit 0
     ;;
@@ -199,12 +261,21 @@ BEGIN { pos = base; first = base; msgs = 0 }
     if (index(head, "\"type\":\"error\"") && (index(line, "access token could not be refreshed") || index(line, "codex mcp login"))) keep = 1
   } else if (index(head, "\"type\":\"turn_context\"")) {
     keep = 1
-  } else if (index(head, "\"step_index\":") && (index(head, "\"type\":\"USER_INPUT\"") || index(head, "\"type\":\"PLANNER_RESPONSE\""))) {
+  } else if (index(head, "\"step_index\":") && (index(head, "\"type\":\"USER_INPUT\"") || index(head, "\"type\":\"PLANNER_RESPONSE\"") || index(head, "\"type\":\"GENERIC\"") || index(head, "\"type\":\"ERROR_MESSAGE\""))) {
     keep = 1
   }
   if (!keep) next
   if (index(line, "\"type\":\"text\"") || index(line, "\"role\":\"user\",\"content\":\"") || index(head, "\"type\":\"message\"") || index(head, "\"type\":\"USER_INPUT\"") || index(head, "\"type\":\"PLANNER_RESPONSE\"")) msgs++
   if (count) next
+  # A tool result (GENERIC) too big to send whole still has to close its call: send its shape with
+  # empty words; the real words are fetched by offset when the row is opened (results mode).
+  if (index(head, "\"type\":\"GENERIC\"") && length(line) > 262144) {
+    st = "DONE"; ca = ""
+    if (match(line, /"status":"[^"]*"/)) st = substr(line, RSTART + 9, RLENGTH - 10)
+    if (match(line, /"created_at":"[^"]*"/)) ca = substr(line, RSTART + 14, RLENGTH - 15)
+    print off "\tJ\t{\"type\":\"GENERIC\",\"status\":\"" st "\",\"created_at\":\"" ca "\",\"content\":\"\"}"
+    next
+  }
   gsub(/"data":"[^"]*"/, "\"data\":\"\"", line)
   gsub(/"image_url":"data:[^"]*"/, "\"image_url\":\"\"", line)
   big = (index(line, "\"tool_use\"") || index(head, "_call\"")) ? 32768 : 262144
@@ -710,19 +781,33 @@ function opencodeStep(name, input = {}) {
   switch (name) {
     case "read": return { kind: "read", line: `Read ${short(a.filePath ?? a.path)}`, doing: `Reading ${base(a.filePath ?? a.path)}` };
     case "edit": case "write": case "patch": return { kind: "edit", line: `${name === "write" ? "Wrote" : "Edited"} ${short(a.filePath ?? a.path)}`, doing: `Editing ${base(a.filePath ?? a.path)}` };
-    case "bash": {
+    // v2 part names: a shell command is "shell" (an older "bash" still occurs)
+    case "bash": case "shell": {
       const cmd = String(a.command ?? "");
       const desc = a.description ? String(a.description) : "";
       const line = desc ? `${desc}: ${clip(cmd, 80)}` : `Ran ${clip(cmd, 80)}`;
       const wait = waitWords(cmd, desc);
       return { kind: "run", line, doing: wait ?? (desc || `Running ${cmdWords(cmd)}`), waiting: Boolean(wait) };
     }
-    case "grep": case "glob": return { kind: "search", line: `Searched for “${clip(a.pattern, 50)}”`, doing: "Searching" };
+    case "grep": case "glob": case "search": return { kind: "search", line: `Searched for “${clip(a.pattern, 50)}”`, doing: "Searching" };
     case "webfetch": case "websearch": return { kind: "web", line: `Opened ${clip(a.url ?? a.query, 80)}`, doing: "Reading the web" };
-    case "task": return { kind: "agent", line: `Asked a helper: ${clip(a.description, 70)}`, doing: "Waiting for a helper", waiting: true };
+    case "task": case "subagent": return { kind: "agent", line: `Asked a helper: ${clip(a.description, 70)}`, doing: a.description ? `Waiting for helper: ${clip(a.description, 50)}` : "Waiting for a helper", waiting: true };
+    case "execute": return { kind: "tool", line: a.code ? `Ran code: ${clip(a.code, 70)}` : "Ran a script", doing: "Running a script" };
+    case "skill": return { kind: "tool", line: `Loaded skill ${clip(a.id, 50)}`, doing: `Loading skill ${clip(a.id, 40)}` };
+    case "question": return null;
     case "todowrite": return { kind: "plan", line: "Updated its plan", doing: "Planning" };
   }
   return { kind: "tool", line: `Used ${name}`, doing: `Using ${name}` };
+}
+
+// What an OpenCode tool part printed: its state's content texts (a shell's output, an answer's
+// words in a question's completed part), else "".
+function opencodePartText(part) {
+  const s = part?.state;
+  const c = s?.content;
+  if (typeof c === "string") return c;
+  if (Array.isArray(c)) return c.map((x) => (typeof x === "string" ? x : x?.text ?? "")).join("\n");
+  return String(s?.output ?? "");
 }
 
 // A Codex call's shell command(s), as one text (sendsOf reads it), else "".
@@ -872,6 +957,10 @@ export class Conversation {
     // Claude Code's queue of what was typed while it works, in order: { id, raw, at, text?,
     // images? } (text only for the person's words; a job's end has a place too).
     this.queue = [];
+    // Antigravity tool calls awaiting their GENERIC result, in the order made (a result's own
+    // RUNNING line moves its call to agyLate, whose later result closes it).
+    this.agyPending = [];
+    this.agyLate = [];
   }
 
   push(item) {
@@ -1492,6 +1581,28 @@ export class Conversation {
       if (u) this.user(`u${off}`, { ...u, at });
       return;
     }
+    if (l.type === "ERROR_MESSAGE") {
+      const text = String(l.error ?? l.content ?? "").trim();
+      if (text) this.push({ kind: "error", id: `e${off}`, text, at });
+      return;
+    }
+    if (l.type === "GENERIC") {
+      // A tool call's result, in the order the calls were made (a RUNNING one is still going in
+      // the background: its later result ends it). Closes that call's step, at this line.
+      const status = String(l.status ?? "").toUpperCase();
+      if (status === "RUNNING") {
+        const cid = this.agyPending.shift();
+        if (cid) this.agyLate.push(cid);
+        return;
+      }
+      const cid = this.agyPending.shift() ?? this.agyLate.shift() ?? null;
+      if (!cid) return;
+      const q = this.questions.get(cid);
+      if (q && status === "DONE") q.closed = "answered";
+      this.delivery(cid, agyStrip(typeof l.content === "string" ? l.content : ""), status === "ERROR");
+      this.done(cid, off);
+      return;
+    }
     if (l.type === "PLANNER_RESPONSE") {
       this.open.clear();
       this.waits.clear();
@@ -1500,16 +1611,17 @@ export class Conversation {
       if (l.model || used) {
         this.meta = { ...this.meta, ...(l.model ? { model: l.model } : {}), ...(used ? { used } : {}), window: 1000000, at };
       }
-      if (l.thinking && !l.content && !(Array.isArray(l.tool_calls) && l.tool_calls.length)) {
-        this.doing = "Thinking";
-      }
-      if (typeof l.content === "string" && l.content.trim()) {
-        const said = this.agentText(l.content);
+      // Its thinking, said in chat as the terminal shows it (like Claude Code's narration),
+      // whether or not tools or content follow; with nothing else, thinking alone is just busy.
+      const think = typeof l.thinking === "string" && l.thinking.trim() ? l.thinking : "";
+      const body = typeof l.content === "string" && l.content.trim() ? l.content : "";
+      const said = this.agentText([think, body].filter(Boolean).join("\n\n"));
+      if (said) {
         const sg = this.takeSuggest();
-        if (said) {
-          this.push({ kind: this.recapping ? "recap" : "agent", id: `a${off}`, text: said, at, ...(this.recapping ? {} : sg) });
-        }
+        this.push({ kind: this.recapping ? "recap" : "agent", id: `a${off}`, text: said, at, ...(this.recapping ? {} : sg) });
         this.doing = null;
+      } else if (think && !(Array.isArray(l.tool_calls) && l.tool_calls.length)) {
+        this.doing = "Thinking";
       }
       if (Array.isArray(l.tool_calls)) {
         l.tool_calls.forEach((tc, i) => {
@@ -1522,10 +1634,11 @@ export class Conversation {
             if (text) this.asked(cid, { kind: "ask", id: `q${off}:${i}`, text });
             this.open.set(cid, "Asking you something");
             this.doing = "Asking you something";
+            this.agyPending.push(cid);
             return;
           }
           const st = agyStep(name, args);
-          if (st) { st.at = at || Date.now(); this.step(cid, off, st); }
+          if (st) { st.at = at || Date.now(); this.step(cid, off, st); this.agyPending.push(cid); }
           if (name === "run_command") {
             const cmd = String(args.CommandLine ?? args.command ?? "");
             if (ARTIFACT.test(cmd)) this.push({ kind: "artifact", id: `art${off}:${i}`, at });
@@ -1546,33 +1659,113 @@ export class Conversation {
       if (u) this.user(`u${off}`, { ...u, at });
       return;
     }
+    if (l.type === "model-switched") {
+      if (data.model?.id) {
+        const model = data.model.providerID ? `${data.model.providerID}/${data.model.id}` : data.model.id;
+        this.meta = { ...this.meta, model, at };
+      }
+      return;
+    }
+    if (l.type === "synthetic") {
+      // A background shell's or helper's result, as the terminal shows it; pure bookkeeping
+      // (instruction notices, restarts) stays hidden.
+      const source = data.metadata?.source;
+      this.recapping = false;
+      const raw = String(data.text ?? "");
+      const inner = (tag) => {
+        const m = new RegExp(`<${tag}\\b[^>]*>\\n?([\\s\\S]*?)\\n?</${tag}>`).exec(raw);
+        return (m ? m[1] : raw).trim();
+      };
+      if (source === "shell") {
+        const text = cmdOut(inner("shell"));
+        if (text) this.push({ kind: "agent", id: `a${off}`, text, at });
+      } else if (source === "subagent") {
+        const text = this.agentText(inner("subagent"));
+        const sg = this.takeSuggest();
+        if (text) this.push({ kind: "agent", id: `a${off}`, text, at, ...sg });
+        const child = data.metadata?.childID;
+        if (child) for (const h of this.helpers.values()) if (h.sessionID === child) h.done = true;
+      }
+      return;
+    }
+    if (l.type === "shell") {
+      // A background shell (its command and what it printed), as its own row.
+      const cmd = String(data.command ?? "");
+      if (cmd) this.command({ cmd, out: cmdOut(data.output?.output ?? ""), state: (data.exit ?? 0) === 0 ? "done" : "failed" }, off, at);
+      return;
+    }
     if (l.type === "assistant") {
       if (data.model?.id) {
         const model = data.model.providerID ? `${data.model.providerID}/${data.model.id}` : data.model.id;
         this.meta = { ...this.meta, model, at };
       }
       const parts = Array.isArray(l.parts) ? l.parts : [];
+      // One reply written over several parts (reasoning, text) joins into one message, as Claude
+      // Code's lines with one id do; a tool row between them ends the joining.
+      const say = (words) => {
+        const said = this.agentText(words);
+        if (!said) return;
+        const prev = this.replies.get(String(l.id ?? off));
+        if (prev && this.items[this.items.length - 1] === prev) {
+          prev.text += "\n\n" + said;
+          delete prev.suggests;
+          const sg = this.takeSuggest();
+          if (prev.kind !== "recap") Object.assign(prev, sg);
+        } else {
+          const sg = this.takeSuggest();
+          const item = { kind: this.recapping ? "recap" : "agent", id: `a${off}`, text: said, at, ...(this.recapping ? {} : sg) };
+          this.replies.set(String(l.id ?? off), item);
+          if (this.replies.size > 20) this.replies.delete(this.replies.keys().next().value);
+          this.push(item);
+        }
+      };
       parts.forEach((part, i) => {
         if (!part || typeof part !== "object") return;
-        if (part.type === "reasoning" && !this.open.size) {
-          this.doing = "Thinking";
+        if (part.type === "reasoning") {
+          // Reasoning the terminal shows (its text, commentary included) is the agent's message;
+          // empty or encrypted reasoning (no text) stays hidden, as Claude Code's real thinking.
+          if (typeof part.text === "string" && part.text.trim()) say(part.text);
+          else if (!this.open.size) this.doing = "Thinking";
         } else if (part.type === "text" && typeof part.text === "string" && part.text.trim()) {
-          const said = this.agentText(part.text);
-          const sg = this.takeSuggest();
-          if (said) this.push({ kind: this.recapping ? "recap" : "agent", id: `a${off}:${i}`, text: said, at, ...(this.recapping ? {} : sg) });
+          say(part.text);
         } else if (part.type === "tool") {
           const cid = String(part.id ?? `oc${off}:${i}`);
           const name = String(part.name ?? "tool");
           const input = part.state?.input ?? {};
-          const st = opencodeStep(name, input);
-          if (st) { st.at = at || Date.now(); this.step(cid, off, st); }
-          if (name === "bash") {
-            const cmd = String(input.command ?? "");
-            if (ARTIFACT.test(cmd)) this.push({ kind: "artifact", id: `art${off}:${i}`, at });
-            this.sent(cmd, off, at, cid);
-          }
           const status = part.state?.status;
-          if (status === "completed" || status === "error") this.done(cid, off);
+          const seen = this.calls.has(cid) || this.questions.has(cid);
+          if (name === "question") {
+            if (!seen) {
+              const qs = Array.isArray(input.questions) ? input.questions : [];
+              const text = qs.map((q) => q?.question).filter(Boolean).join("\n\n");
+              if (text) this.asked(cid, { kind: "ask", id: `q${off}:${i}`, text });
+              this.open.set(cid, "Asking you something");
+              this.doing = "Asking you something";
+            }
+            if (status === "completed" || status === "error") {
+              const q = this.questions.get(cid);
+              if (q && status === "completed" && (part.state?.metadata?.answers || /User has answered/.test(opencodePartText(part)))) q.closed = "answered";
+              this.done(cid, off);
+            }
+          } else {
+            if (!seen) {
+              const st = opencodeStep(name, input);
+              if (st) { st.at = at || Date.now(); this.step(cid, off, st, name === "subagent" || name === "task" ? cid : null); }
+              if (name === "subagent" || name === "task") this.helpers.set(cid, { desc: String(input.description ?? input.agent ?? "a helper"), done: false, at: at || Date.now(), sessionID: part.state?.metadata?.sessionID });
+              if (name === "bash" || name === "shell") {
+                const cmd = String(input.command ?? "");
+                if (ARTIFACT.test(cmd)) this.push({ kind: "artifact", id: `art${off}:${i}`, at });
+                this.sent(cmd, off, at, cid);
+              }
+            }
+            if (status === "completed" || status === "error") {
+              if (name === "bash" || name === "shell") {
+                const exit = part.state?.metadata?.exit;
+                this.delivery(cid, opencodePartText(part), status === "error" || (typeof exit === "number" && exit !== 0));
+              }
+              this.done(cid, off);
+            }
+          }
         }
       });
       return;
@@ -1604,6 +1797,14 @@ export function records(stdout) {
 
 // A tool's output from the line LOG's `results` sent back for it (possibly cut at 64 KB):
 // its first few lines.
+// Antigravity writes a tool result's times at the head of its words (twice over, it turns out):
+// never shown, in a preview or anywhere else its words are read whole.
+const agyStrip = (t) => {
+  let s = String(t ?? "");
+  while (/^(Created|Completed) At:[^\n]*\n/.test(s)) s = s.replace(/^(Created|Completed) At:[^\n]*\n/, "");
+  return s;
+};
+
 export function resultText(line, id) {
   let text = null;
   const l = parse(line);
@@ -1616,10 +1817,19 @@ export function resultText(line, id) {
     }
     const o = l.payload?.output;
     if (text === null && o !== undefined) text = typeof o === "string" ? o : String(o?.output ?? o?.content ?? JSON.stringify(o));
+    if (text === null && l._opencode) {
+      // A completed OpenCode tool part: what it printed is its state's content texts.
+      const parts = Array.isArray(l.parts) ? l.parts : [];
+      const tool = parts.find((x) => x?.type === "tool" && x.id === id) ?? parts.find((x) => x?.type === "tool");
+      if (tool) text = opencodePartText(tool);
+    }
+    if (text === null && l.type === "GENERIC") text = agyStrip(l.content ?? l.error ?? "");
+    if (text === null && l.type === "ERROR_MESSAGE") text = String(l.error ?? l.content ?? "");
   } else {
     // Cut short: take the first string after its content key, up to the cut.
     const m = /"(?:content|text|output)":"((?:[^"\\]|\\.)*)/.exec(modernNames(line));
     if (m) { try { text = JSON.parse(`"${m[1].replace(/\\[^"]{0,5}$/, "")}"`); } catch { text = m[1]; } }
+    if (text !== null && line.includes('"type":"GENERIC"')) text = agyStrip(text);
   }
   if (text === null) return null;
   const rows = String(text).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").split("\n");

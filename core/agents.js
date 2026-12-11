@@ -571,6 +571,15 @@ function stripSession(kind, argv) {
   return { out: out.filter((x) => x !== undefined), resumed };
 }
 
+// A fresh OpenCode session id, in the shape its own sessions take (ses_…).
+export function opencodeSession() {
+  const chars = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  const buf = new Uint8Array(22);
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(buf);
+  else for (let i = 0; i < buf.length; i++) buf[i] = Math.floor(Math.random() * 256);
+  return "ses_" + [...buf].map((b) => chars[b % chars.length]).join("");
+}
+
 // How to start the chosen agent: { argv, resume } (resume: argv already continues the session).
 // `session`: the old conversation's id when it can be resumed (same agent only).
 export function argvFor(pick, old) {
@@ -605,7 +614,10 @@ export function argvFor(pick, old) {
     if (pick.perm === "plan") a.push("--agent", "plan");
     else if (pick.perm === "auto" && !useMini) a.push("--auto");
     if (same && old.session) return { argv: [...a, "--session", old.session], resume: true, base: a };
-    return { argv: a, resume: false, base: a };
+    // A fresh session, named at launch: `--session <id>` creates it when it does not exist (its own
+    // help's words), so the chat reader binds this process to its own session by its cmdline,
+    // exactly, instead of guessing by folder and newest.
+    return { argv: [...a, "--session", opencodeSession()], resume: false, base: a };
   }
   // Codex runs its commands outside hc without --no-daemon (as shepherdr-task and restart.sh add).
   const a = [...flags, "--no-daemon"];

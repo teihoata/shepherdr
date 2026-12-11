@@ -434,7 +434,19 @@ def resume_argv(argv, session, folder=None):
     if k == "agy":
         return argv + ["--resume", session]
     if k == "opencode":
-        return argv + ["--session", session]
+        # A fresh launch already named its own session (settings.argv_for): resuming replaces it.
+        out, skip = [], False
+        for a in argv:
+            if skip:
+                skip = False
+                continue
+            if a in ("--session", "-s"):
+                skip = True
+                continue
+            if a.startswith("--session="):
+                continue
+            out.append(a)
+        return out + ["--session", session]
     return None
 
 

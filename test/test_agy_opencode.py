@@ -24,14 +24,16 @@ class AgyAndOpencodeTaskSupport(unittest.TestCase):
             settings.argv_for({"agent": "agy", "perm": "bypassPermissions"}),
             ["agy", "--dangerously-skip-permissions"],
         )
-        self.assertEqual(
-            settings.argv_for({"agent": "opencode", "perm": "auto"}),
-            ["opencode", "--auto"],
-        )
-        self.assertEqual(
-            settings.argv_for({"agent": "opencode", "model": "opencode-go/kimi-k3.1-pro", "perm": "plan"}),
-            ["opencode", "mini", "--model", "opencode-go/kimi-k3.1-pro", "--agent", "plan"],
-        )
+        # A fresh OpenCode launch names its own session (created when it does not exist), so the
+        # chat reader binds this process by cmdline instead of guessing by folder.
+        auto = settings.argv_for({"agent": "opencode", "perm": "auto"})
+        self.assertEqual(auto[:3], ["opencode", "--auto", "--session"])
+        self.assertRegex(auto[3], r"^ses_[A-Za-z0-9]{22}$")
+        self.assertNotEqual(auto[3], settings.argv_for({"agent": "opencode", "perm": "auto"})[3])
+        plan = settings.argv_for({"agent": "opencode", "model": "opencode-go/kimi-k3.1-pro", "perm": "plan"})
+        self.assertEqual(plan[:6], ["opencode", "mini", "--model", "opencode-go/kimi-k3.1-pro", "--agent", "plan"])
+        self.assertEqual(plan[6], "--session")
+        self.assertRegex(plan[7], r"^ses_[A-Za-z0-9]{22}$")
 
     def test_argv_perm(self):
         self.assertEqual(settings.argv_perm(["agy", "--mode", "auto"]), "auto")
@@ -74,6 +76,9 @@ class AgyAndOpencodeTaskSupport(unittest.TestCase):
         self.assertEqual(base, ["opencode", "mini", "--model", "opencode/big-pickle"])
         self.assertEqual(revive.resume_argv("opencode", base, "ses_1"), ["opencode", "mini", "--model", "opencode/big-pickle", "--session", "ses_1"])
         self.assertEqual(launch.resume_argv(["opencode", "--auto"], "ses_1"), ["opencode", "--auto", "--session", "ses_1"])
+        # Resuming a fresh launch's argv replaces the session it named at launch (one --session).
+        fresh = settings.argv_for({"agent": "opencode", "perm": "auto"})
+        self.assertEqual(launch.resume_argv(fresh, "ses_1"), ["opencode", "--auto", "--session", "ses_1"])
 
     def test_agents_front_and_log_parsing(self):
         self.assertEqual(agents.front({"state": "live", "labels": {"shepherdr.agent": "agy"}, "foreground": {"name": "agy"}}), "agent")

@@ -147,14 +147,27 @@ export class ChatReader {
     if (Number(head[2]) < this.end) { const p = this.path, k = this.kind, pid = this.pid; this.reset(); Object.assign(this, { path: p, kind: k, pid }); return this.pull(); }
     this.end = Number(head[3]);
     if (!recs.length) return false;
-    this.records.push(...recs);
+    // A re-read record (OpenCode's tail sends its newest messages again while they stream in):
+    // the same off with fuller words replaces the old one and the conversation is rebuilt from
+    // them, never fed twice; records never seen feed as they come.
+    const at = new Map(this.records.map((r, i) => [r.off, i]));
+    const fresh = [];
+    let changed = false;
+    for (const r of recs) {
+      const i = at.get(r.off);
+      if (i === undefined) { at.set(r.off, this.records.length); this.records.push(r); fresh.push(r); }
+      else if (this.records[i].kind !== r.kind || this.records[i].data !== r.data) { this.records[i] = r; changed = true; }
+    }
     if (this.records.length > KEEP) {
       // Down to three quarters, so the rebuild is now and then, not on every message.
       this.records = this.records.slice(-Math.floor(KEEP * 0.75));
       this.start = this.records[0].off;
       this.rebuild();
-    } else this.conv.feed(recs);
-    return true;
+      return true;
+    }
+    if (changed) { this.rebuild(); return true; }
+    if (fresh.length) { this.conv.feed(fresh); return true; }
+    return false;
   }
 
   // What a tools row's calls printed, read from the log only when the row opens (as the window's chat
