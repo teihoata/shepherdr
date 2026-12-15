@@ -488,6 +488,10 @@ function kept(kind, argv) {
     } else if (kind === "opencode") {
       if (i === 0 && a === "mini") continue;
       if (OPENCODE_BARE.has(a)) continue;
+      // its first prompt is a first message, not a flag to keep: a switch or resume says its own
+      // brief with --prompt (a bare positional is rejected by opencode mini)
+      if (a === "--prompt" || a === "-p") { if (rest[i + 1]) i++; continue; }
+      if (a.startsWith("--prompt=") || a.startsWith("-p=")) continue;
       if (OPENCODE_DROP.has(a)) { if (rest[i + 1] && !rest[i + 1].startsWith("-")) i++; continue; }
       if ([...OPENCODE_DROP].some((f) => a.startsWith(f + "="))) continue;
       if (OPENCODE_VALUE.has(a)) { out.push(a, rest[++i]); continue; }
@@ -559,6 +563,9 @@ function stripSession(kind, argv) {
       if (/^--session=/.test(a)) { resumed = true; continue; }
       if (a === "--continue" || a === "-c") { resumed = true; continue; }
       if (a === "--fork") continue;
+      // its first prompt is a first message: dropped here as a bare one is below, never replayed
+      if (a === "--prompt" || a === "-p") { if (rest[i + 1]) i++; continue; }
+      if (a.startsWith("--prompt=") || a.startsWith("-p=")) continue;
       if (OPENCODE_VALUE.has(a) || ["-m", "--model", "--agent"].includes(a)) { out.push(a, rest[++i]); continue; }
     } else {
       if (i === 0 && (a === "resume" || a === "fork")) { resumed = true; continue; }

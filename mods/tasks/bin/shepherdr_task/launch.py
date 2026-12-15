@@ -420,6 +420,33 @@ def settings_mode(argv, folder=None):
     return "default"
 
 
+def without_prompt(argv):
+    """argv without its --prompt/-p (and its value): a first message, not a flag to carry into a
+    resume (revive.base_argv, core/agents.js kept say the same)."""
+    out, skip = [], False
+    for a in argv:
+        if skip:
+            skip = False
+            continue
+        if a in ("--prompt", "-p"):
+            skip = True
+            continue
+        if a.startswith(("--prompt=", "-p=")):
+            continue
+        out.append(a)
+    return out
+
+
+def with_message(cmd, message):
+    """cmd with `message` as its first message, the way its CLI takes one. OpenCode takes no bare
+    positional prompt (`opencode mini` fails with "Unexpected positional argument"; the plain CLI
+    reads one as a folder): --prompt, replacing any --prompt/-p cmd already carries (a custom
+    --argv's, a kept flag's), so it is never said twice."""
+    if cmd and agent_key(cmd) == "opencode":
+        return without_prompt(cmd) + ["--prompt", message]
+    return [*cmd, message]
+
+
 def resume_argv(argv, session, folder=None):
     """argv resuming `session`. Claude Code brings a resumed session back in the permission mode it ended in (#1056: a
     switch replacing a stuck agent came up in plan or ask mode, not the person's auto): the mode a new one would get
@@ -446,7 +473,9 @@ def resume_argv(argv, session, folder=None):
             if a.startswith("--session="):
                 continue
             out.append(a)
-        return out + ["--session", session]
+        # its first prompt goes too: resuming must not say the brief again (launch adds a new
+        # message with --prompt when there is one)
+        return without_prompt(out) + ["--session", session]
     return None
 
 
@@ -1128,7 +1157,7 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
         cmd = own_argv(cmd, folder_for(s, task))
     cmd = mcp_wrap(cmd, folder_for(s, task))
     if message:
-        cmd = cmd + [message]
+        cmd = with_message(cmd, message)
     if setup and not role:
         cmd = setup_argv(s, task, setup, cmd)
     labels = ["--label", f"shepherdr.task={key}", "--label", f"shepherdr.task.space={bare(space)}",

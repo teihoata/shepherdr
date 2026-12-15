@@ -85,6 +85,14 @@ def base_argv(argv):
             if re.match(r"^--session=", a) or a in ("--continue", "-c", "--fork"):
                 i += 1
                 continue
+            # its first prompt is a first message, not a flag to keep (launch.with_message says a
+            # new one with --prompt; carrying this one would say the brief again on every resume)
+            if a in ("--prompt", "-p"):
+                i += 2 if i + 1 < len(rest) else 1
+                continue
+            if a.startswith(("--prompt=", "-p=")):
+                i += 1
+                continue
             if a in OPENCODE_VALUE and i + 1 < len(rest):
                 out += [a, rest[i + 1]]
                 i += 2
@@ -113,7 +121,20 @@ def resume_argv(kind, argv, session, message=None):
     if kind in ("claude", "agy"):
         return [*argv, "--resume", session, *tail]
     if kind == "opencode":
-        return [*argv, "--session", session, *tail]
+        # --prompt, never a bare positional (opencode mini rejects it), and never twice: a
+        # --prompt/-p argv already carries goes, this message takes its place.
+        out, skip = [], False
+        for a in argv:
+            if skip:
+                skip = False
+                continue
+            if a in ("--prompt", "-p"):
+                skip = True
+                continue
+            if a.startswith(("--prompt=", "-p=")):
+                continue
+            out.append(a)
+        return [*out, "--session", session, *(["--prompt", message] if message else [])]
     return [argv[0], "resume", *argv[1:], session, *tail]
 
 

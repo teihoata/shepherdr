@@ -150,6 +150,23 @@ describe("agy and opencode first-party support", () => {
     expect(freshArgv("opencode", autoBuilt.argv)).toEqual(["opencode", "--auto"]);
   });
 
+  test("opencode's first prompt is not kept flags: resume, fresh and switch drop it", () => {
+    const sid = "ses_db78ed133ffeiVCOMOY4zNqQAF";
+    // a bare positional prompt is rejected by opencode mini, and --prompt is its spelling: the
+    // launch that adds a brief (shepherdr-task's) says it once, so nothing here carries the old
+    // one into a resume, a fresh start or a switch's kept flags
+    expect(resumeArgv("opencode", ["opencode", "mini", "--model", "opencode/big-pickle", "--prompt", "the brief"], sid))
+      .toEqual(["opencode", "mini", "--model", "opencode/big-pickle", "--session", sid]);
+    expect(resumeArgv("opencode", ["opencode", "--auto", "-p", "the brief"], sid))
+      .toEqual(["opencode", "--auto", "--session", sid]);
+    expect(freshArgv("opencode", ["opencode", "--auto", "--prompt=the brief", "--session", sid])).toEqual(["opencode", "--auto"]);
+    const switched = argvFor({ agent: "opencode", perm: "auto" },
+      { agent: "opencode", argv: ["opencode", "--prompt", "the brief"], session: sid });
+    expect(switched.resume).toBe(true);
+    expect(switched.argv).toEqual(["opencode", "--auto", "--session", sid]);
+    expect(switched.base).toEqual(["opencode", "--auto"]);
+  });
+
   test("permAcross maps permissions across all four agents", () => {
     expect(permAcross("acceptEdits", "agy")).toBe("accept-edits");
     expect(permAcross("accept-edits", "claude")).toBe("acceptEdits");

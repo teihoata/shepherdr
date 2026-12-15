@@ -4653,6 +4653,121 @@ class CleanEnv(unittest.TestCase):
         self.assertEqual(self.agent_env(["sh", "-c", line + ' exec env']).keys() & self.MARKERS.keys(), set())
 
 
+class OpenCodePrompt(unittest.TestCase):
+    """OpenCode takes its first message with --prompt: a bare positional fails (`opencode mini`:
+    "Unexpected positional argument"; the plain CLI reads one as a folder). A task's brief reaches
+    its agent through launch() (begin, and a resume/switch's nudge) and revive.resume_argv (a
+    crashed Assistant's restart, rename's NOTE): each says --prompt exactly once, whatever argv it
+    was given, mini or --auto, a model's or a custom --argv's."""
+
+    def launched(self, argv, message="the brief", resume=None):
+        """launch() with only hc faked (CleanEnv's way): the agent argv it ran."""
+        from types import SimpleNamespace
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import shepherdr_task.launch as L
+        ran = []
+
+        def run(a, *x, **k):
+            ran.append(a)
+            return subprocess.CompletedProcess(a, 0, json.dumps({"address": "t9"}), "")
+
+        s = SimpleNamespace(key=lambda t: "dev#6", dirty=False)
+        task = {"id": 6, "title": "fake", "agents": []}
+        with mock.patch.object(L, "run", run), mock.patch.object(L, "folder_for", lambda s, t: "/tmp"), \
+                mock.patch.object(L, "agent_name", lambda *a: "dev-6-fake"), mock.patch.object(L, "track", lambda *a: None), \
+                mock.patch.object(L, "coordinator_tab", lambda a: None), mock.patch.object(L, "own_argv", lambda a, *_: a), \
+                mock.patch.object(L, "mcp_wrap", lambda a, f: a), mock.patch.object(L, "in_shell", lambda a: a), \
+                mock.patch.object(L, "low_priority", lambda a, n: a), mock.patch.object(L, "clean_env", lambda a: a), \
+                mock.patch.object(L, "guard_argv", lambda a: a):
+            L.launch(s, task, argv, "sp1", message=message, resume=resume)
+        hc = ran[0]
+        return hc[hc.index(argv[0], hc.index("--")):]
+
+    def test_settings_argv_for_opencode_gets_its_brief_with_prompt(self):
+        """With a model (mini), in plan (mini), and bare auto (--auto, no mini): the brief goes
+        with --prompt after the --session settings.argv_for names, never as a positional."""
+        sys.path.insert(0, BIN)
+        from shepherdr_task import settings
+        cases = [
+            ({"agent": "opencode", "model": "opencode-go/kimi-k3.1-pro"},
+             ["opencode", "mini", "--model", "opencode-go/kimi-k3.1-pro"]),
+            ({"agent": "opencode", "perm": "plan"},
+             ["opencode", "mini", "--agent", "plan"]),
+            ({"agent": "opencode", "perm": "auto"},
+             ["opencode", "--auto"]),
+            ({"agent": "opencode"},
+             ["opencode"]),
+        ]
+        for pick, head in cases:
+            argv = settings.argv_for(pick)
+            self.assertEqual(argv[:len(head)], head, pick)
+            self.assertEqual(argv[len(head):len(head) + 1], ["--session"], pick)
+            self.assertEqual(self.launched(argv), [*head, "--session", argv[len(head) + 1], "--prompt", "the brief"], pick)
+
+    def test_a_custom_argv_already_saying_prompt_is_not_said_twice(self):
+        """A custom --argv ending in a dangling --prompt, or carrying --prompt/-p with a value
+        (either spelling, = or separate): the brief replaces it, once."""
+        for argv in (
+            ["opencode", "mini", "--session", "ses_x", "--prompt"],
+            ["opencode", "mini", "--session", "ses_x", "--prompt", "an old prompt"],
+            ["opencode", "--auto", "--session", "ses_x", "--prompt=an old prompt"],
+            ["opencode", "--session", "ses_x", "-p", "an old prompt"],
+            ["opencode", "--session", "ses_x", "--prompt=an old prompt", "--model", "opencode/big-pickle"],
+        ):
+            out = self.launched(argv)
+            self.assertEqual(out.count("--prompt") + out.count("-p"), 1, argv)
+            self.assertEqual(out[-2:], ["--prompt", "the brief"], argv)
+            self.assertNotIn("an old prompt", out, argv)
+
+    def test_other_agents_keep_their_bare_first_message(self):
+        self.assertEqual(self.launched(["claude", "--model", "opus"])[-2:], ["opus", "the brief"])
+        self.assertEqual(self.launched(["codex", "--no-daemon"])[-1], "the brief")
+        self.assertEqual(self.launched(["agy"])[-1], "the brief")
+        # and no message: nothing appended for anyone
+        self.assertEqual(self.launched(["opencode", "mini"], message=None), ["opencode", "mini"])
+        self.assertEqual(self.launched(["claude"], message=None), ["claude"])
+
+    def test_a_resumed_opencode_gets_its_nudge_with_prompt(self):
+        """launch.resume_argv drops the old session and the old prompt; launch() then says the
+        resume's first message with --prompt."""
+        sys.path.insert(0, BIN)
+        from shepherdr_task import launch
+        argv = ["opencode", "mini", "--model", "opencode/big-pickle", "--prompt", "an old prompt", "--session", "ses_old"]
+        resumed = launch.resume_argv(argv, "ses_new")
+        self.assertEqual(resumed, ["opencode", "mini", "--model", "opencode/big-pickle", "--session", "ses_new"])
+        self.assertEqual(self.launched(argv, resume=resumed)[-2:], ["--prompt", "the brief"])
+        # the plain --auto shape resumes the same way
+        self.assertEqual(launch.resume_argv(["opencode", "--auto", "--session", "ses_old"], "ses_new"),
+                         ["opencode", "--auto", "--session", "ses_new"])
+
+    def test_revive_says_a_resumed_opencode_message_with_prompt(self):
+        """revive.resume_argv (a crashed Assistant restarted with a message, rename's NOTE) and
+        revive.base_argv (what a restart keeps): --prompt, once, and the first prompt not kept."""
+        sys.path.insert(0, BIN)
+        from shepherdr_task import revive
+        self.assertEqual(revive.resume_argv("opencode", ["opencode", "mini", "--model", "opencode/big-pickle"], "ses_1", "the brief"),
+                         ["opencode", "mini", "--model", "opencode/big-pickle", "--session", "ses_1", "--prompt", "the brief"])
+        self.assertEqual(revive.resume_argv("opencode", ["opencode", "--auto", "--prompt=an old prompt"], "ses_1"),
+                         ["opencode", "--auto", "--session", "ses_1"])
+        self.assertEqual(revive.resume_argv("opencode", ["opencode", "--auto", "-p", "an old prompt"], "ses_1", "the brief"),
+                         ["opencode", "--auto", "--session", "ses_1", "--prompt", "the brief"])
+        for argv in (
+            ["opencode", "mini", "--model", "opencode/big-pickle", "--prompt", "an old prompt", "--session", "ses_1"],
+            ["opencode", "--auto", "--prompt=an old prompt"],
+            ["opencode", "-p", "an old prompt", "--model", "opencode/big-pickle"],
+        ):
+            kind, base = revive.base_argv(argv)
+            self.assertEqual(kind, "opencode", argv)
+            self.assertNotIn("--prompt", base, argv)
+            self.assertNotIn("an old prompt", base, argv)
+        self.assertEqual(revive.base_argv(["opencode", "mini", "--model", "opencode/big-pickle", "--prompt", "x"])[1],
+                         ["opencode", "mini", "--model", "opencode/big-pickle"])
+        # other agents' first messages stay bare, as they were
+        self.assertEqual(revive.resume_argv("claude", ["claude"], "s1", "the brief"), ["claude", "--resume", "s1", "the brief"])
+        self.assertEqual(revive.resume_argv("agy", ["agy"], "s1", "the brief"), ["agy", "--resume", "s1", "the brief"])
+
+
 class NeverRevived(unittest.TestCase):
     """3.2 (step 38): an Assistant or a task's agent the core gave a plain shell (a crash, a power loss, a reboot) is
     never typed back into that shell; only an Assistant a restart of the machine cut off starts again, beside it (#1545,
