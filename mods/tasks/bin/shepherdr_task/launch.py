@@ -15,7 +15,7 @@ import sys
 import time
 
 from .base import ASK_HOME, ENTRY, Fail, git, hc_json, HOME, now, run, SHARE, WORKTREES
-from .settings import agent_key, ASSISTANT_TEMPLATES, cli_env, CLAUDE_PROFILE, REVIEW_TOOLS, codex_too_old, codex_update_words, bare, BRANCH_PATTERN, branch_pattern_problem, keep_review, notes, notes_part, review_limits, settings_block, settings_for, TEMPLATES
+from .settings import agent_key, ASSISTANT_TEMPLATES, cli_env, CLAUDE_PROFILE, REVIEW_TOOLS, codex_too_old, codex_update_words, bare, BRANCH_PATTERN, branch_pattern_problem, keep_review, notes, notes_part, review_limits, settings_block, settings_for, task_settings, TEMPLATES
 from .templates import instructions
 from .agents import detail, LINE_MAX, live_agents, ROW_MAX, SUMMARY_MAX
 from .github import finish, remote_of
@@ -777,6 +777,37 @@ def where_line(task):
     return line
 
 
+QUESTION_RULE = "- When you need the person to decide or answer anything, ask with your CLI's own question tool (2-4 clear options, your recommendation first), never as a question in plain text: it becomes a card the person can answer from the Assistant's chat. Set your status line first. Only if your CLI has no such tool, end your message with one full question."
+# Each CLI's own question tool, named in its brief in place of the template's "your CLI's own question tool".
+QUESTION_TOOLS = {"claude": "the AskUserQuestion tool", "codex": "the request_user_input tool",
+                  "opencode": "the question tool", "agy": "the ask_question tool"}
+
+
+def worker_words(argv=None):
+    """The worker's instructions, its question rule naming its own CLI's tool (an edited rule stays as it is)."""
+    text = instructions("worker")
+    agent = agent_key(argv) if argv else None
+    if agent not in QUESTION_TOOLS:
+        return text
+    rule = QUESTION_RULE.replace("your CLI's own question tool", QUESTION_TOOLS[agent])
+    if agent == "claude":  # it always has the tool: no plain-text fallback to reach for
+        rule = rule.split(" Only if your CLI has no such tool")[0]
+    return text.replace(QUESTION_RULE, rule)
+
+
+def last_reminder(s, task, space=None, argv=None):
+    """A brief's very last words, after its Settings block: what agents forgot when it sat mid-brief, proof and hands."""
+    lines = []
+    if any(x["label"] == "Proof" and x["value"] for x in task_settings(s, task, space, argv)):
+        lines.append(f'Proof, before ready: `shepherdr-artifact quick --task {s.ref(task)} --proof --title "<task title> · Proof" '
+                     'proof.md`, then add `--proof <id>` to ready (nothing to show: `--no-proof "<why>"`).')
+    browser = browser_path()  # no browser, no desktop either (browser_line)
+    hands = [f'`{p} hands "<what>"`' for p in (browser, desktop_path()) if p] if browser else []
+    if hands:
+        lines.append(f"A step only a person can do (sign-in, captcha, payment): {' or '.join(hands)}, then stop and wait.")
+    return "\n".join(["Don't forget:", *lines]) if lines else ""
+
+
 def brief(s, task, parent=None, space=None, argv=None):
     instructions("reviewer")  # the file its review's reviewer gets (WORKER_MD)
     keep_review(s, task, space)
@@ -785,12 +816,13 @@ def brief(s, task, parent=None, space=None, argv=None):
         start += f"\n(The main folder is {s.loc['folder']}.)"
     body = "Your task, " + s.name(task) + ":\n" + ((task.get("prompt") or "").strip() or task["title"])
     finish = notes_part("Before you say ready", notes(s, task, "finish", space))
-    return "\n\n".join(x for x in [instructions("worker"), start, body, where_line(task), finish, closing_line(s, task, parent, argv),
-                                    settings_block(s, task, space, argv, live=True)] if x)
+    return "\n\n".join(x for x in [worker_words(argv), start, body, where_line(task), finish, closing_line(s, task, parent, argv),
+                                    settings_block(s, task, space, argv, live=True),
+                                    last_reminder(s, task, space, argv)] if x)
 
 
 def handoff(s, task, prev, parent=None, argv=None):
-    lines = [f"You are taking over the task {s.name(task)} from another agent.", instructions("worker")]
+    lines = [f"You are taking over the task {s.name(task)} from another agent.", worker_words(argv)]
     lines.append(where_line(task))
     lines.append("The task:\n" + ((task.get("prompt") or "").strip() or task["title"]))
     if prev and prev.get("log"):
@@ -801,6 +833,7 @@ def handoff(s, task, prev, parent=None, argv=None):
     lines.append(notes_part("Before you say ready", notes(s, task, "finish")))
     lines.append(closing_line(s, task, parent, argv))
     lines.append(settings_block(s, task, None, argv, live=True))
+    lines.append(last_reminder(s, task, None, argv))
     return "\n\n".join(x for x in lines if x)
 
 
