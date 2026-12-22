@@ -52,6 +52,16 @@ test("its agent took the brief in: the first message is the brief, read, with th
   expect(chat.messages[1]).toMatchObject({ who: "agent", text: "Starting on the card." });
 });
 
+test("the reminder after the Settings block (launch.py last_reminder) is in neither the text nor the Settings", async () => {
+  const reminder = "Don't forget:\nProof, before ready: `shepherdr-artifact quick --task SHOP-3 --proof proof.md`, then add `--proof <id>` to ready.";
+  const launch = `${LAUNCH}\n\n${reminder}`;
+  expect(launch.slice(-600)).toContain("--proof <id>");
+  const c = await conv([user("b1", launch, 0)]);
+  const chat = compat().chat("SHOP-3/worker", { conv: c, start: 0, machine: null, addr: "t9", kind: "claude" }, term);
+  expect(chat.messages[0].taskBrief?.text).toBe(LONG);
+  expect(chat.messages[0].taskBrief?.settings).toEqual(["Review: off", "Merge: after checks: Shepherdr merges it when its checks pass"]);
+});
+
 test("its agent started but its log has nothing yet: the brief, sent", () => {
   const chat = compat().chat("SHOP-3/worker", { conv: new Conversation("claude"), start: 0, machine: null, addr: "t9", kind: "claude", state: "pending" }, term);
   expect(chat.messages.map((m: any) => m.taskBrief?.state)).toEqual(["sent"]);

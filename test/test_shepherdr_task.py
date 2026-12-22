@@ -10688,6 +10688,54 @@ class Next32(unittest.TestCase):
         self.assertFalse(hasattr(settings, "instructions_part"))
 
 
+class LastWords(unittest.TestCase):
+    """Agents forgot proof and hands mid-brief: both are a brief's very last words, after its Settings block."""
+    setUp, run_cmd, add = Scheduled.setUp, Scheduled.run_cmd, Scheduled.add
+    BROWSER, DESKTOP = "/home/someone/.local/bin/shepherdr-browser", "/home/someone/.local/bin/shepherdr-desktop"
+
+    def briefs(self, argv, browser=BROWSER, desktop=DESKTOP):
+        from unittest import mock
+        from shepherdr_task import launch
+        with open(os.path.join(ROOT, "templates", "worker.md")) as f:
+            worker = f.read().split("---\n", 2)[2].strip()
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s, \
+                mock.patch.object(launch, "instructions", lambda role: worker), \
+                mock.patch.object(launch, "browser_path", lambda: browser), \
+                mock.patch.object(launch, "desktop_path", lambda: desktop):
+            t = s.find(1)
+            return launch.brief(s, t, space="sp1", argv=argv), launch.handoff(s, t, None, argv=argv)
+
+    def test_proof_and_hands_end_every_brief(self):
+        self.add("Fix login", prompt="Make the login work. " * 200)
+        for text in self.briefs(["claude"]):
+            end = text[-600:]
+            self.assertIn("shepherdr-artifact quick --task APP-1 --proof", end)
+            self.assertIn("`--proof <id>`", end)
+            self.assertIn(f'`{self.BROWSER} hands "<what>"`', end)
+            self.assertIn(f'`{self.DESKTOP} hands "<what>"`', end)
+            self.assertLess(text.index("\nSettings: ("), text.index("Don't forget:"))
+
+    def test_no_proof_or_browser_no_line_for_it(self):
+        self.add("Fix login", set=["proof=off"])
+        brief, _ = self.briefs(["claude"])
+        self.assertNotIn("shepherdr-artifact quick --task", brief[-600:])
+        self.assertIn(" hands ", brief[-600:])
+        brief, _ = self.briefs(["claude"], browser=None, desktop=None)
+        self.assertNotIn("Don't forget:", brief)
+
+    def test_the_question_rule_names_the_workers_own_tool(self):
+        from shepherdr_task import launch
+        self.add("Fix login")
+        with open(os.path.join(ROOT, "templates", "worker.md")) as f:
+            self.assertIn(launch.QUESTION_RULE, f.read())
+        for agent, tool in launch.QUESTION_TOOLS.items():
+            for text in self.briefs([agent]):
+                self.assertIn(f"ask with {tool} (", text)
+                self.assertNotIn("your CLI's own question tool", text)
+                self.assertEqual("Only if your CLI has no such tool" in text, agent != "claude")
+        self.assertIn("your CLI's own question tool", self.briefs(["other-agent"])[0])
+
+
 class NamedByTitle(unittest.TestCase):
     """SHEP-322: no task numbers for people. A task is named by its title; its key (APP-1) stays the hidden id that
     commands, links and tags carry. Commands take either; a title that fits several is refused, never guessed. A real
