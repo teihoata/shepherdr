@@ -53,8 +53,8 @@ The picker in a message box changes that one chat or task. What new chats and ta
 
 ## Overflow
 
-These have no row in the window yet: set them in the settings file. They say which other machine could take a new task while this one is too busy to start it.
-**For now they only decide:** `shepherdr_task/overflow.py` picks a machine, but nothing moves a task yet.
+While this machine is too busy to start a waiting task, another of your linked machines can take it. Set the machines in
+Settings › Machines, and turn it on for each repo in its Tasks settings.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -83,6 +83,13 @@ the task's agent installed. Shepherdr doesn't check whether the agent is signed 
 
 A task stays where it is once it has started, when it works in the folder itself, when it was moved once before, and
 always when a plan or quota limit stopped it: overflow is for a busy machine, never a way around a limit.
+
+The task moves once, with the agent, model, permission mode, review, merge and proof it would have had here. Its row here says where it went
+("laptop is busy · moved to desktop") and is done once the one there is, so tasks that come after it wait for the real
+work. From then on it is changed there. When no machine can take it, its row says why
+("laptop is busy · desktop can't take it: it's busy too"), it keeps waiting here, and each machine is asked again about
+once a minute. When the other machine's answer is lost, the task never starts here until that machine has said whether it
+took it. A schedule's runs always stay on their machine.
 
 The serving machine's settings file has every machine's keys. Another machine only gets its own, so from there the same
 path is tried, and the other machine's limits are the ones set for all machines.

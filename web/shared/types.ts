@@ -381,6 +381,8 @@ export interface Task {
   worktree?: boolean
   /** queued: the tasks it still waits for ("SHE-12", "vm-str:SHE-12" on another machine) */
   after?: string[]
+  /** queued: its machine is too busy to start it, in words, or it moved to another ("laptop is busy · moved to desktop") */
+  waits?: string
   /** how it ended, for a task queued after it: done (merged, or closed with nothing to merge), stopped, failed */
   outcome?: 'done' | 'stopped' | 'failed'
   /** when it was archived (ms): out of every list and count, only search and its place's Archived view show it */

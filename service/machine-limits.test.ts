@@ -64,3 +64,22 @@ test("overflow: a machine's list and wait, and a repo's own switch", () => {
   expect(saved().repos["/dev/shop"].tasks.overflow).toBe(true);
   expect(() => s.set("tasks.overflow", "on")).toThrow();
 });
+
+test("overflow: a queued task's row says where it went, or why it couldn't", async () => {
+  const { Model } = await import("./model.ts");
+  const m: any = new Model({ terminals: new Map(), machines: [], on() {} } as any, { put() {}, anyone: () => true, onFirstPage() {} } as any);
+  let rows: any[] = [];
+  m.onBuild = (b: any) => { rows = b.rows; };
+  const busy = { state: "queued", held: "laptop's memory is 92% full" };
+  m.lists.set(null, [{ machine: null, folder: "/dev/shop", slug: "shop", name: "shop", kind: "repo", tasks: [
+    { id: 1, title: "Moved", agents: [], state: "queued", overflow: { from: "laptop", to: "desktop", ref: "SHOP-9" } },
+    { id: 2, title: "Offline", agents: [], ...busy, overflow: { from: "laptop", tried: { desktop: { code: "unreachable" } } } },
+    { id: 3, title: "Held", agents: [], ...busy },
+    { id: 4, title: "Next", agents: [], state: "queued" }] }]);
+  m.build();
+  const row = (id: number) => rows.find((r: any) => r.id === id);
+  expect(row(1).waits).toBe("laptop is busy · moved to desktop");
+  expect(row(2).waits).toBe("laptop is busy · desktop can't take it: it can't be reached");
+  expect(row(3).waits).toBe("Waits: laptop's memory is 92% full");
+  expect(row(4).waits).toBe(null);
+});

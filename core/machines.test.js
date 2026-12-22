@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { planRows, meterWords, windowWords, whyWords, freshWords, healthReadWords, noHealthWords, noPlanWords, cliTitle, readOld,
-  meterSub, healthErrorWords, healthMeters, span } from "./machines.js";
+  meterSub, healthErrorWords, healthMeters, overflowWords, span } from "./machines.js";
 
 const NOW = Date.UTC(2026, 10, 4, 12, 0);
 const health = { cpu: 12, load: 0.5, cores: 8, memory: 40, mem_used: 8 * 2 ** 30, mem_total: 32 * 2 ** 30, disk: 22, disks: [{ path: "/", pct: 22, free_gb: 300 }] };
@@ -21,6 +21,19 @@ test("the meters say New tasks wait when shepherdr-task holds them: sustained lo
   expect(level("Memory", { mem_pressure_avg60: null })).toBe("ok");
   expect(level("Memory", { mem_pressure_avg60: 23.4 }, { start_memory: null })).toBe("ok");
   expect(healthMeters({ health: { ...health, mem_pressure_avg60: 23.4 } })[1].detail).toBe("8 GB of 32 GB · Programs waited on it 23% of the last minute");
+});
+
+test("a task that moved to another machine, or couldn't: where to, or why", () => {
+  const from = "laptop";
+  expect(overflowWords(undefined)).toBe(null);
+  expect(overflowWords({ from, to: "desktop", ref: "APP-4" })).toBe("laptop is busy · moved to desktop");
+  expect(overflowWords({ from, to: "desktop" })).toBe("laptop is busy · moving to desktop");
+  expect(overflowWords({ from: null, to: "desktop", ref: "APP-4" })).toBe("This computer is busy · moved to desktop");
+  expect(overflowWords({ from, tried: { desktop: { code: "busy", why: "desktop's CPU is 200% busy." } } })).toBe("laptop is busy · desktop can't take it: it's busy too");
+  expect(overflowWords({ from, tried: { desktop: { code: "unreachable" }, vm: { code: "refused", why: "Its Shepherdr needs an update." } } }))
+    .toBe("laptop is busy · desktop can't take it: it can't be reached · vm can't take it: Its Shepherdr needs an update");
+  expect(overflowWords({ from, stays: { code: "in-folder", why: "It works in the folder itself, not in a worktree of its own." } }))
+    .toBe("laptop is busy · It works in the folder itself, not in a worktree of its own");
 });
 
 test("an agent with no usage source says so; one with a source is never listed twice", () => {

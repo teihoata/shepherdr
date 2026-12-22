@@ -44,6 +44,9 @@ export const tasks: Task[] = [
   task('BLOG-11', 'Newsletter signup form', P.blog, 'need', { needsAt: NOW - 12 * min, stopped: { by: 'error', why: 'its session ended' }, report: { msg: 'Adding the form', progress: 45, paused: true } }),
   task('SHOP-19', 'Product page reviews', P.shop, 'work', { started: NOW - min, repo: 'branch', worktree: true, branch: 'task/product-page-reviews', base: 'main' }),
   task('BLOG-9', 'Dark mode for code blocks', P.blog, 'queued', { afterTitle: 'Fix typo on the About page', desc: 'Adds a dark theme to the code blocks on the blog', agent: undefined }),
+  // overflow: this computer was too busy, so one moved to another machine and one waits, since that machine is busy too
+  task('SHOP-20', 'Order history page', P.shop, 'queued', { waits: 'laptop is busy · moved to vm', desc: 'Lists past orders on the account page', agent: undefined }),
+  task('SHOP-21', 'Save a cart for later', P.shop, 'queued', { waits: "laptop is busy · vm can't take it: it's busy too", desc: 'Keeps a cart for the next visit', agent: undefined }),
   task('SHOP-13', 'Gift cards at checkout', P.shop, 'todo', { desc: 'Lets shoppers pay with a gift card at checkout', agent: undefined }),
   task('NOTES-5', "Sort last year's notes", P.notes, 'todo', { desc: "Sorts last year's notes into folders by topic", agent: undefined }),
   task('SHOP-10', 'Look for stuck work', P.shop, 'done', { doneAt: NOW - 18 * min, quiet: 'nothing', schedule: 'Look for stuck work' }),

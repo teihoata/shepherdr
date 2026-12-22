@@ -70,6 +70,7 @@ def ext_state(x):
     if isinstance(d, dict) and d.get("state"):
         if d.get("title"):
             x["title"] = d["title"]
+        x["merged"] = bool(d.get("merged"))
         return d["state"]
     err = (d or {}).get("error") if isinstance(d, dict) else None
     if err and ("No task" in err or "isn't a task" in err):
@@ -92,6 +93,7 @@ def refresh_ext(s, task, force=False, budget=None):
         try:
             st = ext_state(x)
             x.pop("error", None)
+            x.pop("merged", None)
             x["state"] = st or "gone"
         except Fail as e:
             x["error"] = str(e)
@@ -157,6 +159,9 @@ def queue_reason(s, task):
     """Why a start has to wait, in plain words: 'after "Add the API route"', or its machine too busy
     ("vm-a's memory is 92% full", HERD-40); None when it can go. Never a count: any number of tasks
     run at once (3.2)."""
+    moved = task.get("overflow") or {}
+    if moved.get("to"):  # overflow.py
+        return f"{'moved' if moved.get('ref') else 'moving'} to {moved['to']}"
     refresh_ext(s, task)
     known = {t["id"]: t for t in s.data["tasks"]}
     # SHEP-322: by title, never by key
@@ -165,7 +170,9 @@ def queue_reason(s, task):
         for x in task.get("after_ext") or [] if x.get("state") not in ("done", "gone")]
     if wait:
         return "after " + ", ".join(wait)
-    return machine_hold()
+    held = machine_hold()
+    tried = [f"{m} can't take it: {x['why']}" for m, x in (moved.get("tried") or {}).items()]
+    return "; ".join([held, *tried]) if held else None
 
 
 # ---- the machine's room (HERD-40) -------------------------------------------------------------

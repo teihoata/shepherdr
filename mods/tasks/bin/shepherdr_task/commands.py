@@ -32,6 +32,7 @@ from .launch import (
 from .store import bare_by_mistake, Busy, is_task_list, locate, open_store, queue_progress, quoted, read_list, Store, store_files
 from .queues import after_refs, parse_after, queue_reason, set_after
 from .archive import unarchive
+from .overflow import refuse_moved, take
 from .output import line, minutes, say, view
 from .scheduler import ensure_scheduler
 from .proof import evidence, find_proof
@@ -140,6 +141,14 @@ def cmd_add(args):
     said = "; ".join(f"{x['label']} {x['text'].split(':')[0]} ({SET_BY[x['by']]})" for x in got)
     say(args, v, f"{s.name(t)} added (its key, for commands only: {s.ref(t)})" + (f": {v['why']}" if at else "")
         + (f"\nIts settings: {said}." if said else "") + (f"\nHeads-up: {v['warning']}" if v.get("warning") else ""))
+
+
+def cmd_take(args):
+    """_take: another machine, too busy, hands a queued task over (overflow.py)."""
+    with open_store(args) as s:
+        got = take(s, json.loads(args.task), space_for_folder(s.loc["folder"]) or default_space())
+    ensure_scheduler_quietly()
+    say(args, got, got.get("ref") or got["refused"])
 
 
 def detached_refusal(s, t):
@@ -459,11 +468,12 @@ def cmd_show(args):
 
 def begin(s, t, argv, space, parent=None):
     """Starts the task's first agent. Returns its record."""
+    refuse_moved(s, t)
     reviewer_pick(s, t, space)
     t["state"], t["started"] = "running", now()
     # Its brief teaches `reviewed`: ready waits for a review of its final commit (review_refusal).
     t["review_gate"] = True
-    for k in ("queue", "queued_at", "attention", "held", "held_at", "scheduled_for"):
+    for k in ("queue", "queued_at", "attention", "held", "held_at", "scheduled_for", "overflow"):
         t.pop(k, None)
     if t.get("mode") == "worktree" and not t.get("worktree") and not worktrees_on(s, space):
         t["mode"] = "here"
@@ -537,6 +547,7 @@ def cmd_start(args):
             raise Fail(f"{s.name(t)} is already running ({live[0]['address']}). Use switch or resume.")
         if t["state"] == "done":
             raise Fail(f"{s.name(t)} is done. Reopen it first.")
+        refuse_moved(s, t)
         if args.here:
             t["mode"] = "here"
         elif args.worktree and worktrees_on(s):
@@ -1444,6 +1455,7 @@ def move_task(args):
     and what waits for it, follow it by its new ref. Returns the new store and task."""
     with open_store(args) as s:
         t = s.find(args.id)
+        refuse_moved(s, t)
         if t["state"] not in NOT_STARTED:
             raise Fail(f"{s.name(t)} has already started ({STATUSES.get(t['state'], t['state'])}); a task can move only before it starts.")
         loc = locate(args.move_to)
@@ -1485,6 +1497,7 @@ def cmd_edit(args):
     moved = move_task(args) if getattr(args, "move_to", None) else None
     with open_store(args) as s:
         t = s.find(args.id)
+        refuse_moved(s, t)
         old = t["title"]
         if getattr(args, "space", None) is not None:
             # 3.2: Move to another space, only before it has started (its settings and its Assistant's news are that space's)
@@ -1699,6 +1712,7 @@ def end_agent(s, t, address):
 def cmd_switch(args):
     with open_store(args) as s:
         t = s.find(args.id)
+        refuse_moved(s, t)
         live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)]
         refresh_sessions(s, t, live)
         old = live[-1] if live else None

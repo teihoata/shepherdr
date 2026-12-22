@@ -354,6 +354,8 @@ export class Model {
         // what its agent last said (core reportOf): working, and frozen while it
         // needs the person
         said: w?.text ? { text: w.text, done: w.done ?? null, left: w.left ?? null, paused: !!w.paused } : null,
+        // queued: its machine is too busy, or it moved to another (core queueReason's words)
+        waits: p.section === "queued" && (task.held || task.overflow?.to) ? queueReason(list, task) : null,
         machine: list.machine, folder: list.folder, slug: list.slug, id: task.id, list: list.name, kind: list.kind ?? null,
         // the space whose Assistant started it (shepherdr-task keeps it): it is counted and listed there
         space: task.space ? (list.machine ? `${list.machine}/${task.space}` : task.space) : null,

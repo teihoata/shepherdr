@@ -203,7 +203,7 @@ export function taskLine(t: Task): string {
     if (waitingReport(report)) return 'Working'
     return report || (t.schedule ? 'Started by its schedule' : '')
   }
-  return t.afterTitle ? afterWords(t) : t.startsAt ? `Starts ${dayTime(t.startsAt)}` : ''
+  return t.waits ? t.waits : t.afterTitle ? afterWords(t) : t.startsAt ? `Starts ${dayTime(t.startsAt)}` : ''
 }
 
 /** an open task's header line (#1473): its list row's words, else its state in a word ("Working", "Up next"), and the

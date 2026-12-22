@@ -27,7 +27,7 @@ from .archive import archive_pass
 from .browsers import browser_pass
 from .output import progress_clock, say
 from .commands import back_to_work, begin, merge_failed, merge_now, merge_waits, MERGE_FAILED, restack, workers
-from . import stack
+from . import overflow, stack
 from .news import news_pass
 from .ghnews import held_by_base, main_pass, pr_deliver, pr_news, PR_NEWS_EVERY, resting
 from .systemic import dropped, systemic_pass
@@ -526,8 +526,11 @@ def tick_turn(s, report):
     provider_paused = {a["id"] for a in (s.data.get("automations") or [])
                        if a.get("paused") and (a.get("last_error") or {}).get("kind") == "provider"}
     for t in queued:
-        if t.get("automation") in provider_paused:
-            continue
+        if t.get("automation") in provider_paused or t["state"] != "queued" or not overflow.listed(s, t):
+            continue  # the last two: changed while turn() below let the list go
+        if (t.get("overflow") or {}).get("to"):  # moved to another machine, or on its way
+            if overflow.turn(s, t, None, budget, report, now()):
+                continue
         waits = bool(waiting_for(s, t))
         if not waits:
             refresh_ext(s, t, budget=budget)
@@ -548,7 +551,7 @@ def tick_turn(s, report):
         if held and not t.get("held_at"):  # since when, whatever the reason turns into (overflow.py)
             t["held_at"] = now()
             s.dirty = True
-        if held:
+        if overflow.turn(s, t, held, budget, report, now()) or held:
             continue
         q = t.get("queue") or {}
         try:

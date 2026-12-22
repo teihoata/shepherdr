@@ -12172,6 +12172,238 @@ class OverflowPick(unittest.TestCase):
         self.assertEqual(same, {"github.com/me/shop"})
 
 
+class OverflowMove(unittest.TestCase):
+    """The queue moves a held task once (tick.py, overflow.turn). Real task lists of two real repos, one of them "desktop"'s,
+    whose side runs the real _take; which machine fits (overflow.look, tested above) and the link are faked."""
+    run_cmd, add, tick_at = Scheduled.run_cmd, Scheduled.add, Scheduled.tick_at
+
+    def setUp(self):
+        from unittest import mock
+        Scheduled.setUp(self)
+        import shepherdr_task.cli as cli
+        import shepherdr_task.overflow as overflow
+        import shepherdr_task.settings as settings
+        self.mock, self.overflow, self.settings = mock, overflow, settings
+        self.there = os.path.join(self.tmp, "desktop", "app")
+        subprocess.run(["git", "clone", "-q", self.folder, self.there], check=True)
+        self.t0 = int(time.time() * 1000)
+        self.hold, self.hold_there, self.fits, self.lost, self.calls = "laptop's memory is 92% full", None, {}, None, []
+        self.conf = {"here": "laptop", "everywhere": {"machine": {"overflow_to": ["desktop"]}, "worker": {"agent": "claude", "model": "opus", "effort": "high"},
+                                                      "tasks": {"review_rounds": 2, "merge": "checks", "proof": False}},
+                     "repos": {self.folder: {"tasks": {"overflow": True}}}}
+
+        def look(machine, link, folder, commit, cli):
+            self.calls.append(("look", machine))
+            return self.fits.get(machine, self.there)
+
+        for p in (mock.patch.object(self.tick, "machine_hold", lambda: self.hold),
+                  mock.patch.object(self.commands, "queue_reason", lambda s, t: self.hold),
+                  mock.patch.object(overflow, "machine_hold", lambda: self.hold_there),
+                  mock.patch.object(overflow, "connected_machines", lambda: [{"name": n, "state": "connected"} for n in ("desktop", "vm", "nas")]),
+                  mock.patch.object(overflow, "look", look), mock.patch.object(cli, "remote_run", self.remote),
+                  mock.patch.object(overflow, "worker_argv", settings.worker_argv), mock.patch.object(self.tick, "worker_argv", settings.worker_argv),
+                  mock.patch.object(self.commands, "worker_argv", settings.worker_argv),
+                  mock.patch.object(self.commands, "space_for_folder", lambda folder, caller=None: None),
+                  mock.patch.object(overflow, "ext_state", self.state_there)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.save()
+
+    def save(self):
+        with open(self.settings.SETTINGS, "w") as f:
+            json.dump(self.conf, f)
+
+    def remote(self, machine, argv, timeout=None):
+        """The other machine's shepherdr-task. lost: "before" (never reached), "after" (it ran, its answer lost), or its run."""
+        self.calls.append((argv[0], machine))
+        done = lambda rc, d: subprocess.CompletedProcess(argv, rc, json.dumps(d) + "\n", "")
+        if self.lost == "before":
+            return done(1, {"error": "Can't reach it", "maybe": False})
+        if isinstance(self.lost, subprocess.CompletedProcess):
+            return self.lost
+        got = self.run_cmd(self.commands.cmd_take, folder=argv[argv.index("--folder") + 1], task=argv[argv.index("--task") + 1])
+        return done(75, {"error": "Still running", "pending": "j1"}) if self.lost == "after" else done(0, got)
+
+    def state_there(self, x):
+        self.calls.append(("state", x["machine"]))
+        t = next((t for t in self.tasks(self.there) if t["id"] == x["id"]), None)
+        x["merged"] = bool(t and t.get("merged"))
+        return t and t["state"]
+
+    def tasks(self, folder):
+        with self.store_mod.Store(self.store_mod.locate(folder), write=False) as s:
+            return json.loads(json.dumps(s.data["tasks"]))
+
+    def change(self, folder, n, **kw):
+        with self.store_mod.Store(self.store_mod.locate(folder)) as s:
+            s.data["tasks"][n].update(kw)
+            s.dirty = True
+
+    def queued(self, title="Fix login", **kw):
+        ref = self.add(title, prompt="Mend it", **kw)["ref"]
+        self.run_cmd(self.commands.cmd_start, id=ref)
+        return ref
+
+    def after(self, seconds):
+        return self.tick_at(self.t0 + seconds * 1000)
+
+    def here(self):
+        return self.tasks(self.folder)[0]
+
+    def moves(self):
+        return [c for c in self.calls if c[0] == "_take"]
+
+    def test_held_for_less_than_the_wait_stays_and_nobody_is_asked(self):
+        self.queued()
+        for at in (0, 60, 119):
+            self.assertEqual(self.after(at), [])
+        self.assertEqual((self.here()["state"], self.calls, self.tasks(self.there)), ("queued", [], []))
+        self.assertNotIn("overflow", self.here())
+
+    def test_held_long_enough_moves_once_with_the_same_agent_and_settings(self):
+        ref = self.queued()
+        self.after(0)
+        self.after(120)
+        there = self.tasks(self.there)
+        self.assertEqual(len(there), 1)
+        t, o = there[0], self.here()["overflow"]
+        self.assertEqual((o["from"], o["to"], o["ref"].split("-")[-1]), ("laptop", "desktop", str(t["id"])))
+        self.assertEqual((t["title"], t["prompt"], t["state"], t["mode"], t["overflowed"]["from"]), ("Fix login", "Mend it", "queued", "worktree", "laptop"))
+        self.assertEqual(t["queue"]["argv"][:5], ["claude", "--model", "opus", "--effort", "high"])
+        # desktop's own settings say otherwise: what it had here goes on
+        self.conf["everywhere"].update(worker={"agent": "codex"}, tasks={"merge": "auto"})
+        self.save()
+        with self.store_mod.Store(self.store_mod.locate(self.there), write=False) as s:
+            self.assertEqual(self.settings.worker_argv(s, s.data["tasks"][0])[:5], ["claude", "--model", "opus", "--effort", "high"])
+            rows = {x["label"]: x["value"] for x in self.settings.task_settings(s, s.data["tasks"][0])}
+        self.assertEqual((rows["Review"], rows["Review rounds"], rows["Merge"], rows["Proof"]), (True, 2, "checks", False))
+        # never again, busy or free, however long
+        self.assertEqual(self.after(600), [])
+        self.hold = None
+        self.assertEqual(self.after(700), [])
+        self.assertEqual((len(self.moves()), len(self.tasks(self.there)), self.started), (1, 1, []))
+        for fn, kw in ((self.commands.cmd_start, {"now": True}), (self.commands.cmd_edit, {"title": "Other"}), (self.commands.cmd_switch, {})):
+            with self.assertRaisesRegex(self.Fail, "moved to desktop"):
+                self.run_cmd(fn, id=ref, **kw)
+
+    def test_the_copy_never_moves_on_or_back(self):
+        self.queued()
+        self.after(0)
+        self.after(120)
+        self.conf["repos"][self.there] = {"tasks": {"overflow": True}}
+        self.save()
+        for at in (130, 600):
+            self.clock = self.t0 + at * 1000
+            with self.store_mod.Store(self.store_mod.locate(self.there)) as s:
+                self.tick.tick_store(s, {"started": [], "done": [], "attention": [], "fired": []})
+        self.assertEqual((len(self.moves()), len(self.tasks(self.folder)), self.tasks(self.there)[0]["state"]), (1, 1, "queued"))
+
+    def test_done_there_is_done_here_and_what_comes_after_waits_for_it(self):
+        first = self.queued()
+        self.after(0)
+        self.after(120)
+        with self.mock.patch.object(self.commands, "queue_reason", lambda s, t: "after it"):
+            later = self.queued("Later", after=first)
+        self.hold = None
+        self.change(self.there, 0, state="running")
+        self.assertEqual(self.after(200), [])
+        self.change(self.there, 0, state="done", merged=True)
+        self.after(300)
+        self.assertEqual((self.here()["state"], self.here()["merged"]), ("done", True))
+        self.assertEqual(self.after(315) or [x[0] for x in self.started], [later])
+
+    def test_removed_there_is_to_do_here_and_never_moves_again(self):
+        self.queued()
+        self.after(0)
+        self.after(120)
+        with self.store_mod.Store(self.store_mod.locate(self.there)) as s:
+            s.data["tasks"].clear()
+            s.dirty = True
+        self.after(200)
+        self.assertEqual((self.here()["state"], self.here().get("overflow")), ("todo", None))
+        self.assertEqual(self.overflow.MOVED in self.here(), True)
+
+    def test_no_machine_fits_it_waits_with_why_and_starts_here_once_there_is_room(self):
+        ref = self.queued()
+        self.fits = {"desktop": self.overflow.no("busy", "desktop's CPU is 200% busy.", "desktop")}
+        self.after(0)
+        self.after(120)
+        t = self.here()
+        self.assertEqual((t["state"], t.get("attention"), t["overflow"]["tried"]["desktop"]["code"]), ("queued", None, "busy"))
+        self.after(135)
+        self.assertEqual(self.calls, [("look", "desktop")])  # not every pass
+        self.fits = {"desktop": self.overflow.no("unreachable", "desktop can't be reached.", "desktop")}
+        self.after(185)
+        self.assertEqual(self.here()["overflow"]["tried"]["desktop"]["code"], "unreachable")
+        self.hold = None
+        self.assertEqual(self.after(200), [ref])
+        self.assertEqual(self.moves(), [])
+
+    def test_the_other_machine_got_busy_or_cannot_take_it_after_the_look(self):
+        self.queued()
+        self.after(0)
+        self.hold_there = "desktop's memory is 85% full"
+        self.after(120)
+        self.assertEqual(self.here()["overflow"]["tried"]["desktop"]["why"], "desktop's memory is 85% full.")
+        self.lost = subprocess.CompletedProcess([], 2, "", "invalid choice: '_take'")
+        self.after(185)
+        self.assertIn("needs an update", self.here()["overflow"]["tried"]["desktop"]["why"])
+        self.assertEqual(self.tasks(self.there), [])
+        self.assertEqual(self.here()["state"], "queued")
+
+    def test_a_lost_answer_never_makes_two(self):
+        ref = self.queued()
+        self.after(0)
+        self.lost = "after"
+        self.after(120)
+        self.assertEqual((self.here()["overflow"]["to"], self.here()["overflow"].get("ref")), ("desktop", None))
+        self.hold = None
+        self.lost = "before"
+        self.assertEqual(self.after(151), [])  # it may be there: room here now doesn't start it
+        with self.assertRaisesRegex(self.Fail, "on its way to desktop"):
+            self.run_cmd(self.commands.cmd_start, id=ref, now=True)
+        self.lost = None
+        self.assertEqual(self.after(182), [])
+        self.assertEqual((len(self.tasks(self.there)), bool(self.here()["overflow"]["ref"]), self.started), (1, True, []))
+
+    def test_never_reached_it_waits_here(self):
+        self.queued()
+        self.after(0)
+        self.lost = "before"
+        self.after(120)
+        self.assertEqual(list(self.here()["overflow"]["tried"]), ["desktop"])
+
+    def test_at_most_three_machines_asked_a_pass_and_all_get_their_turn(self):
+        self.conf["everywhere"]["machine"]["overflow_to"] = ["vm", "nas", "desktop"]
+        self.save()
+        self.fits = {n: self.overflow.no("busy", "busy", n) for n in ("vm", "nas")}
+        self.queued()
+        self.queued("Second")
+        self.after(0)
+        self.after(120)
+        self.assertLessEqual(len(self.calls), 3)
+        self.calls.clear()
+        self.after(135)
+        self.assertLessEqual(len(self.calls), 3)
+        self.assertEqual(len(self.moves()), 1)
+
+    def test_a_plan_limit_a_schedule_or_overflow_off_never_moves(self):
+        self.queued()
+        self.after(0)
+        self.change(self.folder, 0, stopped_by="limit")
+        self.after(120)
+        self.assertEqual(self.here()["overflow"]["stays"]["code"], "plan-limit")
+        self.change(self.folder, 0, stopped_by=None, automation="a1")
+        self.after(130)
+        self.assertEqual(self.here()["overflow"]["stays"]["code"], "schedule")
+        self.change(self.folder, 0, automation=None)
+        self.conf["repos"][self.folder] = {}
+        self.save()
+        self.after(140)
+        self.assertNotIn("overflow", self.here())
+        self.assertEqual((self.calls, self.tasks(self.there)), ([], []))
+
+
 class HeldSince(unittest.TestCase):
     """held_at: since when a machine holds a queued task, which overflow waits on. Another reason doesn't restart it."""
     setUp, run_cmd, add, tick_at, task = Scheduled.setUp, Scheduled.run_cmd, Scheduled.add, Scheduled.tick_at, Scheduled.task
