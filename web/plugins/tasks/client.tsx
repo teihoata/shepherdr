@@ -334,6 +334,7 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
       )}
       {more && said.details && <Markdown text={readable(said.details)} />}
       {proof && Tile && <div className="atile"><Tile id={proof} /></div>}
+      {!proof && t.noProof && <span className="s">No proof: {t.noProof}</span>}
       {foldWords && (
         <button type="button" className="fold" aria-expanded={fold} onClick={() => setFold(!fold)}>
           <I n={fold ? 'down' : 'right'} c="s16" />

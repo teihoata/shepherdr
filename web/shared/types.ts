@@ -359,6 +359,8 @@ export interface Task {
   artifacts?: string[]
   /** its proof artifact's id (shepherdr-task ready --proof) */
   proof?: string
+  /** why it has none though Proof is on (shepherdr-task ready --no-proof) */
+  noProof?: string
   /** its last recorded review round: passed (or the agent's own round on its final commit), or changes asked; none: no
    *  round (Review off) */
   review?: 'passed' | 'changes'

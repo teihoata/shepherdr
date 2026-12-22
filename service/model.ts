@@ -373,6 +373,7 @@ export class Model {
         subagents: worker ? subagentsOf(terminals as any[], worker) : [],
         // what finds its artifacts (core/task-artifacts.js): its proof, its agents' terminals while they ran, their logs
         proof: task.proof?.id ?? null,
+        noProof: task.no_proof ?? null,
         reviewerNotice: task.brief_reviewer_fallback?.notice ?? null,
         // its last recorded review round (shepherdr-task reviews: report and pass passed, changes asked for changes), for the
         // glance feed's Ready items (SHEP-447)

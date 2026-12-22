@@ -7769,6 +7769,49 @@ class DoubleStart(unittest.TestCase):
         self.assertEqual(self.started, ["APP-1"])
 
 
+class ReadyProof(unittest.TestCase):
+    """Proof on: ready refuses without a proof artifact unless --no-proof says why, and the task stays Working."""
+    setUp, patch, git, commit, args = TaskFlow.setUp, TaskFlow.patch, TaskFlow.git, TaskFlow.commit, TaskFlow.args
+
+    def ready(self, found=None, proof_on=True, **kw):
+        for name in ("review_refusal", "already_merged"):
+            self.patch(self.commands, name, lambda *a, **k: None)
+        for name in ("refresh_sessions", "pr_words", "watch_main", "update_main"):
+            self.patch(self.commands, name, lambda *a, **k: None)
+        self.patch(self.commands, "task_settings", lambda s, t: [{"label": "Proof", "value": proof_on}])
+        self.patch(self.commands, "find_proof", lambda s, t, given=None: found)
+        self.patch(self.commands, "finalize", lambda s, t: (t.update(state="ready"), "ready")[1])
+        base = dict(summary="Done.", details=None, proof=None, no_proof=None, agents_md=None, pr=None,
+                    nothing=False, told=None)
+        self.commands.cmd_ready(self.args(**{**base, **kw}))
+
+    def test_refused_without_proof_or_a_reason_and_the_task_stays_working(self):
+        for why in (None, "  "):
+            with self.assertRaisesRegex(self.commands.Fail, r"--proof <its id>.*--no-proof"):
+                self.ready(no_proof=why)
+            self.assertEqual(self.task["state"], "running")
+            for k in ("summary", "no_proof", "ready_turns", "head_ready"):
+                self.assertNotIn(k, self.task)
+
+    def test_a_proof_artifact_is_enough(self):
+        self.ready(found={"id": "a-1", "title": "Flow · Proof"}, proof="a-1", no_proof="ignored")
+        self.assertEqual((self.task["state"], self.task["proof"]["id"]), ("ready", "a-1"))
+        self.assertNotIn("no_proof", self.task)
+
+    def test_a_reason_is_enough_and_kept_on_the_task(self):
+        self.ready(no_proof=" Only a comment\n changed. ")
+        self.assertEqual((self.task["state"], self.task["no_proof"]), ("ready", "Only a comment changed."))
+        self.assertIn("No proof: Only a comment changed.", self.said[-1])
+        # a later ready that brings a proof drops the reason
+        self.ready(found={"id": "a-1", "title": "Flow · Proof"})
+        self.assertNotIn("no_proof", self.task)
+
+    def test_proof_off_needs_neither(self):
+        self.ready(proof_on=False)
+        self.assertEqual(self.task["state"], "ready")
+        self.assertNotIn("no_proof", self.task)
+
+
 class ReadyMergeGit(unittest.TestCase):
     """SHEP-231: ready, merge and git fixes (#1007, #1004, #988, #989, #1041, #1052, #1023), in TaskFlow's
     throwaway repo and store; hc and gh are never run."""
@@ -7873,7 +7916,7 @@ class ReadyMergeGit(unittest.TestCase):
         return loc, f"{prefix}-1"
 
     def ready_args(self, ref, **kw):
-        return self.args(id=ref, folder=self.main, summary="Done.", details=None, proof=None, agents_md=None, pr=None,
+        return self.args(id=ref, folder=self.main, summary="Done.", details=None, proof=None, no_proof="Nothing to show.", agents_md=None, pr=None,
                          nothing=False, told=None, **kw)
 
     def reviewed_args(self, ref, commit):
