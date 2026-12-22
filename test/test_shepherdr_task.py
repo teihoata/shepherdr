@@ -6497,6 +6497,15 @@ class CodexAsksOnTheCard(unittest.TestCase):
             self.assertFalse([r for r in launch.own_rules("/x/shepherdr-task") if "shepherdr-desktop" in r])
         self.assertIn("shepherdr-desktop's (your desktop)", open(os.path.join(BIN, "shepherdr_task", "launch.py")).read())
 
+    def test_a_claude_workers_quick_publish_never_asks(self):
+        sys.path.insert(0, BIN)
+        from unittest import mock
+        from shepherdr_task import launch
+        with mock.patch.object(launch.shutil, "which", lambda n: "/b/shepherdr-artifact" if n == "shepherdr-artifact" else None):
+            rules = launch.own_rules("/x/shepherdr-task")
+        self.assertEqual([r for r in rules if "shepherdr-artifact" in r],
+                         ["Bash(/b/shepherdr-artifact quick:*)", "Bash(shepherdr-artifact quick:*)"])
+
     def test_codex_waits_as_long_as_the_card(self):
         sys.path.insert(0, BIN)
         from shepherdr_task import launch
@@ -6538,6 +6547,7 @@ class CodexAsksOnTheCard(unittest.TestCase):
         with mock.patch.object(launch.shutil, "which", lambda n: None):
             own = lambda c, sb=True: launch.own_command("/x/shepherdr-task", c, sb)  # noqa: E731
             for c in ("shepherdr-artifact publish /tmp/p --title 'X · Proof'", "shepherdr-artifact guide", "shepherdr-artifact update a-1 /tmp/p",
+                      "shepherdr-artifact quick --task SHOP-4 --proof --title 'X · Proof' proof.md shot.png",
                       "git add calc.py", "git commit -m 'Fix add'", "/x/shepherdr-task ready SHEP-1 --summary hi"):
                 self.assertTrue(own(c), c)
             for c in ("shepherdr-artifact publish /tmp/p --custom", "shepherdr-artifact rm a-1", "git push", "git -c core.hooksPath=/tmp commit",

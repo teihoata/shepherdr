@@ -443,6 +443,83 @@ class CommandLine(unittest.TestCase):
             self.assertNotIn(gone, guide)
 
 
+class Quick(Base):
+    """`quick`: a page straight from Markdown, pictures and clips, published as any other."""
+
+    def setUp(self):
+        super().setUp()
+        self.links = [mock.patch.object(A, "web_link", lambda aid: None),
+                      mock.patch.object(A, "local_link", lambda aid: f"http://127.0.0.1:1/x/{aid}/v1/")]
+        for p in self.links:
+            p.start()
+        self.patches += self.links
+        self.src = os.path.join(self.dir, "src")
+        os.makedirs(os.path.join(self.src, "other"))
+
+    def file(self, name, text="x"):
+        path = os.path.join(self.src, name)
+        with open(path, "w") as f:
+            f.write(text)
+        return path
+
+    def quick(self, *files, **k):
+        k = dict(dict(files=list(files), text=None, title="Fix · Proof"), **k)
+        return self.run_cmd(A.cmd_quick, **k)
+
+    def kept(self, art):
+        d = os.path.join(self.store, "files", art["id"], f"v{art['version']}")
+        with open(os.path.join(d, "index.html")) as f:
+            return d, f.read()
+
+    def test_markdown_pictures_and_clips_become_a_page_whose_links_all_load(self):
+        md = self.file("proof.md", "# For you\n\n- **Check:** nothing\n\n![The fix](after 1.png)\n\n"
+                       "```\n![not a picture](nope.png)\n```\n[docs](https://example.com)\n")
+        self.file("after 1.png")
+        clip = self.file("flow.MP4")
+        art = self.quick(md, clip, self.file("other/after 1.png", "second"), text=["Intro line"], task="SHOP-4", proof=True)
+        d, page = self.kept(art)
+        self.assertEqual(art["files"], ["after 1-2.png", "after 1.png", "flow.MP4", "index.html"])
+        self.assertEqual(art["warnings"], [])
+        self.assertEqual(A.link_warnings(d, art["files"]), [])
+        self.assertTrue(art["proof"])
+        self.assertEqual(art["local"], f"http://127.0.0.1:1/x/{art['id']}/v1/")
+        self.assertIn('name="viewport"', page)
+        self.assertIn(A.CSS, page)
+        self.assertIn('<img src="after%201.png" alt="The fix"><figcaption>The fix</figcaption>', page)
+        self.assertIn('<video controls playsinline preload="metadata" src="flow.MP4">', page)
+        self.assertIn("![not a picture](nope.png)", page)
+        order = [page.index(x) for x in ("Intro line", "<h2>For you</h2>", "after%201.png", "flow.MP4", "after%201-2.png")]
+        self.assertEqual(order, sorted(order))
+
+    def test_a_file_the_markdown_shows_is_there_once(self):
+        shot = self.file("shot.webp")
+        md = self.file("a.md", "![Here](shot.webp)")
+        art = self.quick(shot, md)
+        self.assertEqual(art["files"], ["index.html", "shot.webp"])
+        self.assertEqual(self.kept(art)[1].count("<img"), 1)
+
+    def test_what_it_cant_show_is_refused_and_nothing_is_published(self):
+        for files, k, said in (((self.file("a.md", "![x](gone.png)"),), {}, "shows gone.png"),
+                               ((self.file("b.md", "![x](a.md)"),), {}, "shows a.md"),
+                               ((self.file("log.txt"),), {}, "quick takes"),
+                               ((os.path.join(self.src, "none.png"),), {}, "No such file"),
+                               ((), {}, "Nothing to show")):
+            with self.assertRaises(A.Fail) as e:
+                self.quick(*files, **k)
+            self.assertIn(said, str(e.exception))
+        self.assertEqual(self.listed(), [])
+
+    def test_the_command_line(self):
+        env = dict(os.environ, SHEPHERDR_ARTIFACT_CHROME="")
+        env.pop("HC_TERMINAL_ID", None)
+        env.pop("SHEPHERDR_BROWSER_TASK", None)
+        r = subprocess.run([sys.executable, TOOL, "quick", "--title", "Words", "--text", "- one", "--folder", self.folder],
+                           env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, r"Published words-\w{4} v1: Words")
+        self.assertIn("Link", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
 

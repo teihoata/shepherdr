@@ -644,6 +644,9 @@ def cmd_publish(o):
         if shots.get("dir"):
             shutil.rmtree(shots["dir"], ignore_errors=True)
     out = dict(public(art), warnings=warnings)
+    if getattr(o, "linked", False):  # quick: the person's link, else this computer's (as `link` gives it)
+        link = web_link(art["id"])
+        out.update(link=link, local=None if link else local_link(art["id"]))
     if o.json:
         print(json.dumps(out))
     else:
@@ -653,6 +656,10 @@ def cmd_publish(o):
             print("No picture of it was taken (no browser here): its tile shows its title only.")
         for w in warnings:
             print(f"Fix, then update it: {w}")
+        if out.get("link"):
+            print(f"Link: {out['link']}")
+        elif out.get("local"):
+            print(f"Link (this computer only): {out['local']}")
         print(f"See it as the person does: shepherdr-artifact preview {art['id']}")
     return 0
 
@@ -1195,8 +1202,13 @@ def md_inline(s):
     return "".join(out)
 
 
-def md_block(text):
-    """Markdown as HTML: paragraphs, headings, lists, fenced code."""
+# A picture or clip on a line of its own: ![caption](shot.png)
+MD_MEDIA = re.compile(r"""^\s*!\[([^\]\n]*)\]\(\s*((?:[^()\n]|\([^()\n]*\))+?)\s*\)\s*$""")
+
+
+def md_block(text, media=None):
+    """Markdown as HTML: paragraphs, headings, lists, fenced code. media(path, caption), when given, draws a picture
+    or clip on a line of its own (quick's; a web address stays a link)."""
     out, para, items, kind = [], [], [], None
 
     def flush():
@@ -1218,6 +1230,12 @@ def md_block(text):
                 j += 1
             out.append("<pre><code>" + esc("\n".join(lines[i + 1:j])) + "</code></pre>")
             i = j + 1
+            continue
+        shown = media and MD_MEDIA.match(line)
+        if shown and not re.match(r"(?:https?|mailto):", shown.group(2)):
+            flush()
+            out.append(media(shown.group(2), shown.group(1)))
+            i += 1
             continue
         h = re.match(r"^(#{1,4})\s+(.*)$", line)
         li = re.match(r"^\s*(?:([-*•])|(\d+)[.)])\s+(.*)$", line)
@@ -1792,6 +1810,87 @@ def cmd_preview(o):
     return 0
 
 
+# ---- a page from Markdown, pictures and clips (quick) -----------------------------------------------
+
+QUICK_MEDIA = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".mov")
+
+
+def quick_page(o, d):
+    """Writes quick's page into d: --text first, then the files in the order given. A picture or clip a Markdown
+    line shows sits there with that caption; any other sits where it was given, captioned by its name."""
+    names, taken, shown = {}, set(), set()
+
+    def add(path):
+        """The file's name beside the page, copied there once (two "shot.png" become shot.png and shot-2.png)."""
+        real = os.path.realpath(path)
+        if real not in names:
+            stem, ext = os.path.splitext(os.path.basename(path).lstrip("."))
+            name, n = stem + ext, 1
+            while name.lower() in taken:
+                n += 1
+                name = f"{stem}-{n}{ext}"
+            shutil.copyfile(real, os.path.join(d, name))
+            taken.add(name.lower())
+            names[real] = name
+        return names[real]
+
+    given = []
+    for f in o.files:
+        path = os.path.expanduser(f)
+        ext = os.path.splitext(path)[1].lower()
+        if not os.path.isfile(path):
+            raise Fail(f"No such file: {f}")
+        if ext != ".md" and ext not in QUICK_MEDIA:
+            raise Fail(f"{f}: quick takes Markdown (.md) and {', '.join(QUICK_MEDIA)}. For anything else make a folder "
+                       "and publish it (`shepherdr-artifact new`).")
+        given.append((path, ext))
+
+    def markdown(text, base, source):
+        def media(ref, caption):
+            path = os.path.join(base, os.path.expanduser(ref))
+            if os.path.splitext(ref)[1].lower() in QUICK_MEDIA and not os.path.isfile(path):
+                # named by its file name alone, the file itself given from somewhere else
+                same = [p for p, _ in given if os.path.basename(p) == ref]
+                path = same[0] if len(same) == 1 else path
+            if os.path.splitext(ref)[1].lower() not in QUICK_MEDIA or not os.path.isfile(path):
+                raise Fail(f"{source} shows {ref}: no such picture or clip. Name it from the Markdown file's folder, "
+                           "or give the file too.")
+            name = add(path)
+            shown.add(os.path.realpath(path))
+            return _media(name, {name}, caption)
+        return md_block(text, media)
+
+    blocks = [markdown(t, os.getcwd(), "--text") for t in o.text or []]
+    for path, ext in given:
+        if ext == ".md":
+            with open(path, encoding="utf-8-sig", errors="replace") as f:
+                text = f.read()
+            blocks.append(markdown(text, os.path.dirname(os.path.abspath(path)), os.path.basename(path)))
+        else:
+            blocks.append((os.path.realpath(path), path))
+    # after every Markdown file has said what it shows: the rest sit where they were given
+    out = []
+    for b in blocks:
+        if isinstance(b, str):
+            out.append(b)
+        elif b[0] not in shown:
+            name = add(b[1])
+            shown.add(b[0])
+            out.append(_media(name, {name}, os.path.basename(b[1])))
+    body = "\n".join(x for x in out if x)
+    if not body:
+        raise Fail("Nothing to show: give Markdown, pictures or clips, or --text \"...\".")
+    with open(os.path.join(d, PAGE), "w", encoding="utf-8") as f:
+        f.write(page_html(o.title, body))
+
+
+def cmd_quick(o):
+    with tempfile.TemporaryDirectory(prefix="shepherdr-quick-") as d:
+        quick_page(o, d)
+        o.dir, o.id, o.linked = d, None, True
+        return cmd_publish(o)
+
+
 # What `new` starts a page with: the starter style (the guide's), a line, a table and a button that answers.
 STARTER = """<h1>Title</h1>
 <p>One line on what this shows. Replace everything in the body with yours.</p>
@@ -1923,6 +2022,14 @@ def main():
     c.add_argument("--task")
     c.add_argument("--proof", action="store_true")
     c.set_defaults(folder=None)
+    c = cmd("quick", cmd_quick, "publish a page straight from Markdown, pictures and clips: no folder to build")
+    c.add_argument("files", nargs="*", help=".md files, pictures and clips, in the order the page shows them")
+    c.add_argument("--title", required=True, help="what it is, for people")
+    c.add_argument("--text", action="append", help="Markdown given here, shown before the files (repeatable)")
+    c.add_argument("--task", help="the task it's for (default: this agent's task)")
+    c.add_argument("--folder", help="the folder it belongs to (default: its task's, else here)")
+    c.add_argument("--note", help="what changed in this version")
+    c.add_argument("--proof", action="store_true", help="it is its task's proof: it stays on the task, not in Artifacts")
     c = cmd("new", cmd_new, "write a starting index.html into a folder")
     c.add_argument("dir")
     cmd("guide", cmd_guide, "how to write an artifact")
