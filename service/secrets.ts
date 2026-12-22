@@ -169,7 +169,7 @@ export class Secrets {
   }
 
   /** Keeps a value (or removes it: null), then tells each agent that asked for it there, by name. */
-  async keep(level: string, name: string, value: string | null, card?: { address: string }) {
+  async keep(level: string, name: string, value: string | null, card?: { address: string; tell?: boolean }) {
     if (!NAME.test(name)) throw new Error("Name it like an environment variable: GITHUB_TOKEN.");
     const s = scope(level);
     if (value === null) {
@@ -185,12 +185,16 @@ export class Secrets {
     const prefix = `Kept ${name} in vault `;
     const result = r.out.trimEnd();
     const vault = result.startsWith(prefix) ? result.slice(prefix.length) : "on the machine that keeps secrets";
+    // an agent that asked in plain words has no label: it is told too (tell)
+    const told = new Set<string>();
     // as the window's: every agent waiting for this name hears it's kept
     for (const a of this.asks().filter((x) => x.name === name)) {
       this.answered.add(a.id);
       await hc(["label", a.address, `${ASK}${name}=`]);
       await this.hub.send(a.address, keptLine(name, s.words, vault));
+      told.add(a.address);
     }
+    if (card?.tell && !told.has(card.address)) await this.hub.send(card.address, keptLine(name, s.words, vault));
   }
 }
 

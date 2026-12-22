@@ -669,6 +669,8 @@ export interface Message {
   activity?: TurnActivity
   /** a secret the agent asked for (shepherdr secret ask): a masked box to give it in */
   secret?: SecretAsk
+  /** secrets this message asks for in plain words: "Give it securely" opens the masked box for each */
+  secretOffers?: { id: string; name: string; level: string }[]
   /** 3.0's quiet row for a message the person didn't type: a launch brief ("New session", "Task brief") or one
    *  another agent sent ("Message from Reviewer"); its words (text) open under it. bare: no preview (a fresh start);
    *  from: who sent it ("Reviewer", "Assistant on m3"), only on a message from another agent, drawn as a message;

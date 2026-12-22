@@ -265,7 +265,7 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
 
 /** Add or replace a secret: its name, the value in a masked box, and who may use it. Agents use it by name and never
  *  see it. */
-export function secretDialog(snap: Snapshot, place: string, name?: string, scope?: string, opts: { fresh?: boolean; done?(): void } = {}) {
+export function secretDialog(snap: Snapshot, place: string, name?: string, scope?: string, opts: { fresh?: boolean; done?(): void; card?: { chat: string; id: string } } = {}) {
   openForm(
     function Form({ close }) {
       const [n, setN] = useState(name ?? '')
@@ -275,7 +275,7 @@ export function secretDialog(snap: Snapshot, place: string, name?: string, scope
         const key = n.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_')
         if (!key || !v) return
         close()
-        if (await tryAct({ type: 'secret', level, name: key, value: v }, 'Saved')) opts.done?.()
+        if (await tryAct({ type: 'secret', level, name: key, value: v, ...(opts.card ? { card: opts.card } : {}) }, 'Saved')) opts.done?.()
       }
       return (
         <>
@@ -304,6 +304,7 @@ export function secretDialog(snap: Snapshot, place: string, name?: string, scope
 
 /** who may use a secret kept at a level, in words: "#shop", "agents on mini" */
 const secretWhere = (snap: Snapshot, level: string) => {
+  if (level.startsWith('p:')) return 'this space'
   const m = /^m:(.*)$/.exec(level)
   return m ? `agents on ${m[1] ? machineLabel(snap, m[1]) : snap.host}` : spaceLabel(snap, level)
 }

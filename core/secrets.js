@@ -97,3 +97,64 @@ print(json.dumps({"count": n, "remote": os.path.exists(SHEP(".herdr/secret-remot
 
 /** The words for where secrets are kept: "This computer", a machine's name, or its id when it isn't linked. */
 export const keptWhere = (m) => (!m ? "" : m.here ? "This computer" : m.name || "another machine (not linked from here)");
+
+// ---- a secret asked for in plain words -------------------------------------------------------
+// An agent that writes "please paste your STRIPE_API_KEY" instead of running shepherdr-secret ask: the chat offers
+// "Give it securely" under that message. It takes both an env-style name that reads as a secret and asking or needing
+// words by it, so code, docs and plain mentions stay as they are.
+
+const ENV = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g;
+const SECRET_PART = /(?:^|_)(?:KEY|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD|PAT|CREDENTIALS)(?:_|$)/;
+// public by design, a database's or a cache's "key", or a setting about a secret rather than the secret
+const NOT_SECRET = /(?:^|_)(?:PUBLIC|PUBLISHABLE|PRIMARY|FOREIGN|CACHE|SORT|PARTITION|IDEMPOTENCY)(?:_|$)|_(?:URL|URI|PATH|FILE|DIR|NAME|TTL|LENGTH|EXPIRY|LIMIT|PREFIX|HEADER)$/;
+
+const GIVE = "(?:paste|send|share|give|provide|set|add|enter|drop|supply|export|create|generate)";
+const ASKING = new RegExp([
+  // "I need", "I'll also need"; not "I need to rename …"
+  "\\b(?:i|we)(?:['’]ll|['’]d| will| would| do| still| also| now)*\\s+need(?!ed|s|\\s+to\\b)(?: you to " + GIVE + ")?",
+  "\\bneed to (?:get|have)\\b",
+  "\\bneeds? your\\b",
+  `\\b(?:can|could|would|will) you\\s+(?:please\\s+)?${GIVE}\\b`,
+  `\\bplease\\s+${GIVE}\\b`,
+  "\\b(?:paste|share|drop) (?:me )?(?=your\\b)",
+  "\\b(?:send|give) me\\b",
+  "\\bwhat(?:['’]s| is)(?= your\\b)",
+  "\\bdo you have\\b",
+].join("|"), "gi");
+// What may stand between the asking words and the name, so the name is what's asked for: "your", "a new", or a
+// phrase ending in what it is ("your Stripe API key (").
+const DET = "(?:your|the|a|an|my|our|me|us|new|valid|real|live|test|value|of|for)";
+const GAP = `(?:\\s|[*_\`"'(])*(?:(?:${DET}\\s+)*|(?:[\\w'’-]+\\s+){0,4}?(?:key|token|secret|password)s?\\s*(?:[(:,—–-]\\s*|as\\s+)?)[*_\`"'(]*`;
+const NAMED = "[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\\b";
+const OBJECT = new RegExp(`^${GAP}${NAMED}(?:[*_\`"')]*\\s*(?:,|and\\b|&|or\\b)${GAP}${NAMED})*`);
+const NOT_ASKING = /\bno need\b|\b(?:don['’]?t|do not|doesn['’]?t|does not|never|no longer)\s+(?:(?:you|i|we)\s+)?(?:need|paste|send|share)/i;
+// the name belongs to code or an example file, not to the person
+const IN_CODE = /process\.env\.|os\.environ|\.env\.(?:example|sample|template)/i;
+const ABOUT_SECRET = /\b(?:key|token|secret|password|credential)s?\b/i;
+// "Set it as NAME." and a list line that is just the name, perhaps with a note after it
+const SET_IT = /^\W*(?:set|put|save|add|name|call) (?:it|that|this)(?: in)? (?:as|to|under) [*_`"']*[A-Z0-9_]+[*_`"']*\W*$/i;
+const ITEM = /^\s*(?:[-*•]|\d+[.)])\s+[*_`"']*[A-Z][A-Z0-9_]+[*_`"']*\s*(?:$|[(:—–]|- )/;
+const LIST_LINE = /^\s*(?:[-*•]|\d+[.)])\s/;
+
+const secretNames = (s) => (s.match(ENV) ?? []).filter((n) => SECRET_PART.test(n) && !NOT_SECRET.test(n) && NAME.test(n));
+
+/** The secrets an agent's plain message asks the person for, by name (at most 3, in the order they're named). */
+export function askedSecrets(text) {
+  // code blocks (fenced or indented) and quoted lines are someone else's words
+  const lines = String(text ?? "").replace(/^[ \t]*(```|~~~)[\s\S]*?(?:^[ \t]*\1[^\n]*$|(?![\s\S]))/gm, "")
+    .split("\n").filter((l) => l.trim() && !/^\s*>/.test(l) && (LIST_LINE.test(l) || !/^(?: {4}|\t)/.test(l)));
+  const parts = lines.flatMap((l) => l.split(/(?<=[.!?])\s+/));
+  const found = new Set();
+  const take = (s) => { for (const n of secretNames(s)) found.add(n); };
+  parts.forEach((s, i) => {
+    if (NOT_ASKING.test(s) || IN_CODE.test(s)) return;
+    const asks = [...s.matchAll(ASKING)];
+    if (!asks.length) return;
+    for (const m of asks) take(OBJECT.exec(s.slice(m.index + m[0].length))?.[0] ?? "");
+    // "I need your Stripe key. Set it as STRIPE_API_KEY."
+    if (ABOUT_SECRET.test(s)) for (const near of [parts[i - 1], parts[i + 1]]) if (near && SET_IT.test(near)) take(near);
+    // "I need these:" and the names listed under it
+    if (/:[*_\s]*$/.test(s)) for (let j = i + 1; j < parts.length && LIST_LINE.test(parts[j]); j++) if (ITEM.test(parts[j])) take(parts[j]);
+  });
+  return [...found].slice(0, 3);
+}

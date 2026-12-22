@@ -39,6 +39,7 @@ import { endRows, resetRows, restartRows } from './restart.tsx'
 import { BoxThumb, openPreview, SentThumb, sourcesOf } from './thumbs.tsx'
 import { heldStep, signOf } from './typing.ts'
 import { Jobs } from './jobs.tsx'
+import { secretDialog } from '@client/settings.tsx'
 import { newsRow, type NewsRow } from './news.ts'
 import { cardsAfter, cardsNow, stillLoading, TRIES, wantsEarlier } from './hold.ts'
 import { onPageReturn } from '@client/viewport.ts'
@@ -401,6 +402,7 @@ function Bubble({ msg, chat, thread, gap, pending, failed, mark, onReply }: { ms
               {mine ? <div className="md" style={{ whiteSpace: 'pre-wrap' }}>{withLinks(msg.text ?? '', thread.place)}</div> : <Markdown text={msg.text ?? ''} mentions={msg.mentions} place={thread.place} />}
             </Folded>
           </div>
+          {msg.secretOffers && <SecretOffers offers={msg.secretOffers} chat={thread.chat} />}
           {registry.messageEdge.map((x, i) => <x.View key={i} msg={msg} chat={chat} />)}
         </div>
         {bar && wrap.current && !slide && (
@@ -416,6 +418,22 @@ function Bubble({ msg, chat, thread, gap, pending, failed, mark, onReply }: { ms
         </div>
       )}
     </>
+  )
+}
+
+/** the agent asked for a secret in plain words: the same masked box as Settings › Secrets, and the agent hears it's
+ *  kept by name. A tap here is not a tap on the message. */
+function SecretOffers({ offers, chat }: { offers: NonNullable<Message['secretOffers']>; chat: string }) {
+  const snap = useSnap()
+  if (!snap) return null
+  return (
+    <div className="acts" style={{ justifyContent: 'flex-start', flexWrap: 'wrap', marginTop: 6 }} onPointerDown={(e) => e.stopPropagation()}>
+      {offers.map((o) => (
+        <Btn key={o.id} small kind="pri" onClick={() => secretDialog(snap, o.level, o.name, o.level, { fresh: true, card: { chat, id: o.id } })}>
+          {offers.length > 1 ? `Give ${o.name} securely` : 'Give it securely'}
+        </Btn>
+      ))}
+    </div>
   )
 }
 
