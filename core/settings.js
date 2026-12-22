@@ -231,6 +231,11 @@ export const BASE = {
 };
 // A branch name git could have (before asking git whether it is there).
 export const branchShape = (b) => !/^-|[\s~^:?*[\\]|\.\.|@\{/.test(b);
+// Overflow, a repo's only (tasks.overflow): Everywhere's value never counts, so each repo is opted in by itself.
+export const OVERFLOW = {
+  title: "Use another machine when busy",
+  about: "While this machine is too busy, new tasks here may start on the machines set in Settings › Machines. Never because of a plan limit.",
+};
 // Branch names (tasks.branch, #570): a folder's new task branches, Everywhere's or a space's own; shepherdr-task fills
 // it in (settings.py BRANCH_PATTERN, branch_pattern_problem). A task's own --branch wins.
 export const BRANCH = {
@@ -308,6 +313,10 @@ export const MACHINES = {
   ],
   low: { title: "Workers run at low priority", about: "Task agents start below the Assistant and your apps, and are ended first when memory runs out." },
   cap: { title: "Memory cap per worker", about: "A worker over it is slowed down, not ended. Applies to tasks started after a change." },
+  // Overflow (shepherdr-task's overflow.py): where a machine's waiting tasks may start instead, for repos that allow it
+  overflowTo: { title: "When busy, use", about: "Linked machines its waiting tasks may start on, first choice first, separated by commas. Only for repos that allow it. Empty: tasks wait.",
+    example: "desktop, laptop", unknown: (name) => `“${name}” isn't a connected machine.`, bad: "Write machine names, separated by commas.", none: "None" },
+  overflowAfter: { title: "Use another machine after", about: "How long a task waits for this machine first." },
   own: { title: "Limits", about: "Same as all machines.", button: "Set its own" },
   old: { title: "Set before for its spaces", about: (names) => `${names.join(", ")}. These still apply to its spaces unless a space sets its own.` },
   home: { title: "Home Assistant", make: "Make home space" },
@@ -342,7 +351,7 @@ export const ROUNDS = [[0, "Off"], [1, "1 round"], [2, "2 rounds"], [3, "3 round
 export const ARCHIVE = [[0, "Off"], [1, "1 day"], [3, "3 days"], [7, "1 week"], [30, "1 month"]];
 export const ONOFF = [[true, "On"], [false, "Off"]];
 
-export const DEFAULTS = { tasks: { merge: "ask", review_rounds: 0, must_fix: "major", worktrees: true, archive_after: 7, proof: true }, automations: { enabled: true },
+export const DEFAULTS = { tasks: { merge: "ask", review_rounds: 0, must_fix: "major", worktrees: true, archive_after: 7, proof: true, overflow: false }, automations: { enabled: true },
   agents: { reactions: true, suggestions: true, feedback: true, feedback_repo: "", codex_perm: "" } };
 
 // [section, field, label, choices | { min, max }]
