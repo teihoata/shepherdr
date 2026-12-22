@@ -2,6 +2,7 @@
 a throwaway) its commands start. On a person's machine shepherdr-task never runs with another HOME."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import datetime
+import io
 import json
 import os
 import re
@@ -4244,6 +4245,92 @@ class MachineHoldFollowsSettings(unittest.TestCase):
     def test_no_settings_file_keeps_the_hold(self):
         self.queues.set_hold("vm-demo", {"start_disk": 90})
         self.assertEqual(self.hold(), "vm-demo's disk is 96% full")
+
+
+class MachineHoldsOnRealPressure(unittest.TestCase):
+    """New tasks wait on memory pressure (Linux PSI) and sustained load, never on leftover swap or a brief spike."""
+
+    PSI = ("some avg10=%s avg60=%s avg300=0.50 total=2174972320\n"
+           "full avg10=40.00 avg60=50.00 avg300=60.00 total=1638683540\n")
+    MEMINFO = ("MemTotal:       16000000 kB\nMemFree:          500000 kB\nMemAvailable:    9600000 kB\n"
+               "SwapTotal:       8388604 kB\nSwapFree:          100000 kB\n")  # 40% in use, swap 99% full
+
+    def setUp(self):
+        import shutil
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import shepherdr_task.machine as machine
+        self.machine, self.mock, self.tmp = machine, mock, tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.psi = os.path.join(self.tmp, "memory")
+        self.load = (0.4, 0.3, 0.2)
+        real_open = open
+
+        def fake_open(path, *a, **kw):
+            return io.StringIO(self.MEMINFO) if path == "/proc/meminfo" else real_open(path, *a, **kw)
+        for target, name, value in ((machine, "MAC", False), (machine, "PRESSURE_FILE", self.psi),
+                                    (machine, "_disks", lambda: []), (machine.os, "cpu_count", lambda: 4),
+                                    (machine.os, "getloadavg", lambda: self.load)):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(machine, "open", fake_open, create=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def pressure(self, avg60, avg10="0.00"):
+        with open(self.psi, "w") as f:
+            f.write(self.PSI % (avg10, avg60))
+
+    def hold(self, **limits):
+        return self.machine.hold_reason(self.machine.sample(), limits)
+
+    def test_reads_some_avg60(self):
+        self.pressure("23.45", avg10="99.00")
+        self.assertEqual(self.machine.sample()["mem_pressure_avg60"], 23.45)
+
+    def test_high_pressure_holds_with_memory_to_spare(self):
+        self.pressure("23.45")
+        self.assertEqual(self.machine.sample()["memory"], 40)
+        self.assertEqual(self.hold(), "memory is short (programs waited on it 23% of the last minute)")
+        self.pressure("10.00")
+        self.assertIsNone(self.hold())
+
+    def test_full_swap_without_pressure_does_not_hold(self):
+        self.pressure("0.00")
+        self.assertIsNone(self.hold())
+
+    def test_the_memory_limit_off_turns_pressure_off_too(self):
+        self.pressure("23.45")
+        self.assertIsNone(self.hold(start_memory=None))
+
+    def test_no_psi_falls_back_to_memory_in_use(self):
+        self.assertIsNone(self.machine.sample()["mem_pressure_avg60"])  # no such file
+        self.assertIsNone(self.hold())
+        self.assertEqual(self.hold(start_memory=30), "memory is 40% full")
+        with open(self.psi, "w") as f:
+            f.write("nothing we know\n")
+        self.assertIsNone(self.machine.sample()["mem_pressure_avg60"])
+
+    def test_a_mac_never_looks_for_psi(self):
+        self.pressure("23.45")
+        with self.mock.patch.object(self.machine, "MAC", True):
+            self.assertIsNone(self.machine._mem_pressure())
+
+    def test_sustained_load_holds_and_a_brief_spike_does_not(self):
+        self.load = (6.0, 1.5, 0.5)
+        h = self.machine.sample()
+        self.assertEqual((h["load"], h["load1"], h["load5"], h["cores"]), (6.0, 6.0, 1.5, 4))
+        self.assertIsNone(self.hold())
+        self.load = (6.0, 3.5, 1.0)
+        self.assertEqual(self.hold(), "CPU is 150% busy")
+        self.assertIsNone(self.hold(start_load=2.0))   # the person's own limit scales both
+        self.assertIsNone(self.hold(start_load=None))
+        self.load = (1.0, 6.0, 5.0)                    # over: the load has already gone
+        self.assertIsNone(self.hold())
+
+    def test_a_sample_from_an_older_version_is_judged_on_its_1_minute_load(self):
+        self.assertEqual(self.machine.hold_reason({"memory": 40, "load": 6.0, "cores": 4, "cpu": 150, "disk": 5}), "CPU is 150% busy")
 
 
 class MacMemoryIsWhatMacOSCallsFree(unittest.TestCase):

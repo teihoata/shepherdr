@@ -5,6 +5,8 @@
 
 export const HOLD = { start_load: 1, start_memory: 80, start_disk: 90 };
 export const ALERT = { load: 1.5, memory: 90, disk: 90 };
+// machine.py's LOAD5_SHARE and PRESSURE: a load is sustained, and memory short, past these.
+const LOAD5_SHARE = 0.75, PRESSURE = 10;
 // A machine's start limits: Everywhere's, then its own (as shepherdr-task's machine_limits). Settings
 // keys machines by name, "local" for this computer.
 export const settingsKey = (machine) => machine ?? "local";
@@ -23,11 +25,16 @@ export function healthMeters(s) {
   if (!h) return [];
   const hold = { ...HOLD, ...(s.hold ?? {}) };
   const lv = (v, start, alert) => (v > alert ? "over" : start !== null && start !== undefined && v > start ? "busy" : "ok");
+  // As machine.py's hold_reason: a brief load spike holds nothing, memory pressure holds unless its limit is off.
+  const sustained = hold.start_load !== null && (h.load5 ?? h.load) > hold.start_load * h.cores * LOAD5_SHARE;
+  const short = (h.mem_pressure_avg60 ?? 0) > PRESSURE && hold.start_memory !== null;
+  const memory = lv(h.memory, hold.start_memory, ALERT.memory);
   const gb = (b) => `${Math.round(b / 2 ** 30)} GB`;
   return [
-    { name: "CPU", pct: h.cpu, level: lv(h.load, hold.start_load === null ? null : hold.start_load * h.cores, ALERT.load * h.cores),
+    { name: "CPU", pct: h.cpu, level: lv(h.load, sustained ? hold.start_load * h.cores : null, ALERT.load * h.cores),
       detail: `Load ${Number(h.load).toFixed(1)} on ${h.cores} cores` },
-    { name: "Memory", pct: h.memory, level: lv(h.memory, hold.start_memory, ALERT.memory), detail: `${gb(h.mem_used)} of ${gb(h.mem_total)}` },
+    { name: "Memory", pct: h.memory, level: short && memory === "ok" ? "busy" : memory,
+      detail: `${gb(h.mem_used)} of ${gb(h.mem_total)}${short ? ` · Programs waited on it ${Math.round(h.mem_pressure_avg60)}% of the last minute` : ""}` },
     ...(h.disks?.length ? [{ name: "Disk", pct: h.disk, level: lv(h.disk, hold.start_disk, ALERT.disk),
       detail: h.disks.map((d) => `${d.path} ${d.pct}% · ${d.free_gb} GB free`).join(" · ") }] : []),
   ];

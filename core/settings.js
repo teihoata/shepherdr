@@ -302,8 +302,8 @@ export const secretWhere = (scope, machine, spaceName) =>
 export const MACHINES = {
   heading: "When new tasks wait, on every machine",
   limits: [
-    { field: "start_memory", title: "Memory busy above", about: "New tasks there wait while more memory is in use." },
-    { field: "start_load", title: "CPU busy above", about: "The 1-minute load, as a share of all its cores." },
+    { field: "start_memory", title: "Memory busy above", about: "New tasks there wait while more memory is in use, or while programs stall waiting for it." },
+    { field: "start_load", title: "CPU busy above", about: "Its load, as a share of all its cores. A brief spike doesn't count." },
     { field: "start_disk", title: "Disk busy above", about: "Its home or /tmp, whichever is fuller." },
   ],
   low: { title: "Workers run at low priority", about: "Task agents start below the Assistant and your apps, and are ended first when memory runs out." },
