@@ -8,6 +8,7 @@ import { signInWords } from "./sign-in-screen.ts";
 import { failedOf } from "./send-once.ts";
 import type { Snapshot, Place, Task, Need, Section, Machine, Chat, Message, Status, TaskStatus, StepKind, ActivityAnswer, Question, Artifact, SettingSection, Job } from "../web/shared/types.ts";
 import * as T from "../core/tasks.js";
+import * as SEC from "../core/secrets.js";
 import { STALE_LINK, staleLink } from "../web/shared/view.ts";
 import * as SPc from "../core/spaces.js";
 import { kindOf as kindOfTerm } from "../core/chat-reader.js";
@@ -344,6 +345,23 @@ export class Compat {
     const m = a.address.includes("/") ? a.address.split("/")[0] : "";
     return { id: `secret:${a.address}:${a.name}`, name: a.name, ...(a.why ? { why: a.why } : {}),
       levels: [...(sp ? [{ id: `p:${m}:${sp}`, label: "This space" }] : []), { id: `m:${m}`, label: m || "This computer" }, { id: "all", label: "Everywhere" }] };
+  }
+
+  /** "Give it securely" under an agent's message that asks for a secret in plain words (core/secrets.js askedSecrets).
+   *  Not for one it already has a masked card for, nor one kept or declined since; only its latest ask of each name. */
+  private offerSecrets(messages: Message[], items: any[], addr: string) {
+    const settled = new Set<string>((this.secrets?.asks() ?? []).filter((a) => a.address === addr).map((a) => a.name));
+    const byId = new Map(messages.map((m) => [m.id, m]));
+    for (let i = items.length - 1; i >= 0; i--) {
+      const x = items[i];
+      const answered = x.kind === "user" && x.from === "person" ? /^(?:Kept|Declined): (\w+)/.exec(x.text ?? "")?.[1] : null;
+      if (answered) settled.add(answered);
+      const m = x.kind === "agent" ? byId.get(x.id) : undefined;
+      if (!m) continue;
+      const names = ((SEC as any).askedSecrets(x.text) as string[]).filter((n) => !settled.has(n));
+      for (const n of names) settled.add(n);
+      if (names.length) m.secretOffers = names.map((name) => ({ id: `secret-offer:${addr}:${name}`, name, level: this.secretAsk({ address: addr, name, why: "" }).levels[0]!.id }));
+    }
   }
 
   /** The reader of a chat someone follows now (service/chats.ts), set by main. */
@@ -848,6 +866,8 @@ export class Compat {
       }
     }
     while (mi < made.length) messages.push(newsLine(made[mi++]));
+    // only a running agent can be told it is kept
+    if (own && t?.state === "live" && !reader.pinned) this.offerSecrets(messages, items, own);
     // its agent started but its log doesn't have the brief yet (still opening, or not found): the brief, sent. Not when
     // the log has a conversation that starts elsewhere (a later page, a restart, a handoff).
     const said = items.some((x: any) => ["user", "agent", "tools", "sent", "ask", "artifact"].includes(x.kind));

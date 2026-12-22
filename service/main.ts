@@ -864,7 +864,8 @@ async function doAction(body: any): Promise<Response> {
     try {
       // the asking agent by the card's own id: a task's ask shows in its Assistant's chat too, whose chat isn't the asker's
       const asker = body.card && typeof body.card.id === "string" ? secrets.asks().find((a) => a.id === body.card.id)?.address : undefined;
-      const card = body.card && typeof body.card.chat === "string" ? { address: asker ?? compat.addrOf(body.card.chat) ?? "" } : undefined;
+      const tell = String(body.card?.id ?? "").startsWith("secret-offer:");
+      const card = body.card && typeof body.card.chat === "string" ? { address: asker ?? compat.addrOf(body.card.chat) ?? "", tell } : undefined;
       if (card && !card.address) throw new Error("That agent isn't here any more.");
       await secrets.keep(body.level, body.name, typeof body.value === "string" ? body.value : null, card);
       if (body.name === "ELEVENLABS_API_KEY") forgetKey();

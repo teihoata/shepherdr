@@ -97,3 +97,52 @@ print(json.dumps({"count": n, "remote": os.path.exists(SHEP(".herdr/secret-remot
 
 /** The words for where secrets are kept: "This computer", a machine's name, or its id when it isn't linked. */
 export const keptWhere = (m) => (!m ? "" : m.here ? "This computer" : m.name || "another machine (not linked from here)");
+
+// ---- a secret asked for in plain words -------------------------------------------------------
+// An agent that writes "please paste your STRIPE_API_KEY" instead of running shepherdr-secret ask: the chat offers
+// "Give it securely" under that message. It takes both an env-style name that reads as a secret and asking or needing
+// words by it, so code, docs and plain mentions stay as they are.
+
+const ENV = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g;
+const SECRET_PART = /(?:^|_)(?:KEY|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD|PAT|CREDENTIALS)(?:_|$)/;
+// public by design, a database's or a cache's "key", or a setting about a secret rather than the secret
+const NOT_SECRET = /(?:^|_)(?:PUBLIC|PUBLISHABLE|PRIMARY|FOREIGN|CACHE|SORT|PARTITION|IDEMPOTENCY)(?:_|$)|_(?:URL|URI|PATH|FILE|DIR|NAME|TTL|LENGTH|EXPIRY|LIMIT|PREFIX|HEADER)$/;
+
+const GIVE = "(?:paste|send|share|give|provide|set|add|enter|drop|supply|export|create|generate)";
+const ASKING = new RegExp([
+  // "I need", "I'll also need"; not "I need to rename …"
+  "\\b(?:i|we)(?:['’]ll|['’]d| will| would| do| still| also| now)*\\s+need(?!ed|s|\\s+to\\b)",
+  "\\bneed to (?:get|have) (?:your|a|an|the)\\b",
+  "\\bneeds? your\\b",
+  `\\b(?:can|could|would|will) you\\s+(?:please\\s+)?${GIVE}\\b`,
+  `\\bplease\\s+${GIVE}\\b`,
+  "\\b(?:paste|share|drop) (?:me )?your\\b",
+  "\\b(?:send|give) me\\b",
+  `\\byou(?:['’]ll| will)? need to ${GIVE}\\b`,
+  "\\bwhat(?:['’]s| is) your\\b",
+  "\\bdo you have\\b",
+].join("|"), "i");
+const NOT_ASKING = /\bno need\b|\b(?:don['’]?t|do not|doesn['’]?t|does not|never|no longer)\s+(?:(?:you|i|we)\s+)?(?:need|paste|send|share)/i;
+const ABOUT_SECRET = /\b(?:key|token|secret|password|credential)s?\b/i;
+const LIST_LINE = /^\s*(?:[-*•]|\d+[.)])\s/;
+
+const secretNames = (s) => (s.match(ENV) ?? []).filter((n) => SECRET_PART.test(n) && !NOT_SECRET.test(n) && NAME.test(n));
+
+/** The secrets an agent's plain message asks the person for, by name (at most 3, in the order they're named). */
+export function askedSecrets(text) {
+  // code blocks and quoted lines are someone else's words
+  const lines = String(text ?? "").replace(/^[ \t]*(```|~~~)[\s\S]*?(?:^[ \t]*\1[^\n]*$|(?![\s\S]))/gm, "")
+    .split("\n").filter((l) => l.trim() && !/^\s*>/.test(l));
+  const parts = lines.flatMap((l) => l.split(/(?<=[.!?])\s+/));
+  const found = new Set();
+  const take = (s) => { if (s != null && !NOT_ASKING.test(s)) for (const n of secretNames(s)) found.add(n); };
+  parts.forEach((s, i) => {
+    if (!ASKING.test(s) || NOT_ASKING.test(s)) return;
+    take(s);
+    // "I need your Stripe key. Put it in as STRIPE_API_KEY."
+    if (ABOUT_SECRET.test(s) || secretNames(s).length) { take(parts[i - 1]); take(parts[i + 1]); }
+    // "I need these:" and the list under it
+    if (/:[*_\s]*$/.test(s)) for (let j = i + 1; j < parts.length && (j === i + 1 || LIST_LINE.test(parts[j])); j++) take(parts[j]);
+  });
+  return [...found].slice(0, 3);
+}
