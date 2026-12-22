@@ -2,6 +2,7 @@
 a throwaway) its commands start. On a person's machine shepherdr-task never runs with another HOME."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import datetime
+import http.server
 import io
 import json
 import os
@@ -9,9 +10,11 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import types
 import time
 import unittest
+import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "mods", "tasks", "bin")
@@ -11818,9 +11821,6 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
         self.assertIn(templates.WORKER_MD_BEFORE_NOROUND, templates.OLD_WORKERS)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class StackedTasks(unittest.TestCase):
     """#1403: a task whose base is another task's branch moves onto that branch's base by itself once it merges (squash
@@ -12437,3 +12437,118 @@ class HeldSince(unittest.TestCase):
             self.assertEqual((self.task(ref)["held"], self.task(ref)["held_at"]), (why, now))
         self.assertEqual(self.tick_at(now + 120000), [ref])
         self.assertNotIn("held_at", self.task(ref))
+
+
+class Spaces(unittest.TestCase):
+    """`spaces list` and `spaces add` against a stand-in for the service's API on 127.0.0.1 (what New space itself
+    does there is service/new-space.test.ts's)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="shep-spaces-")
+        self.addCleanup(tmp.cleanup)
+        self.tmp = os.path.realpath(tmp.name)
+        self.there = {"/srv/shop"}   # vmb's folders
+        self.spaces, self.posts, self.tokens = [], [], []
+        self.health_id = "me"
+        test = self
+
+        class Api(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def reply(self, body, code=200):
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(json.dumps(body).encode())
+
+            def do_GET(self):
+                test.tokens.append(self.headers.get("Authorization"))
+                url = urllib.parse.urlsplit(self.path)
+                q = dict(urllib.parse.parse_qsl(url.query))
+                if url.path == "/api/health":
+                    return self.reply({"id": test.health_id})
+                if url.path == "/api/state":
+                    return self.reply({"version": 1, "value": {"spaces": test.spaces}})
+                if q.get("machine") != "vmb":
+                    return self.reply({"error": f"Couldn't reach {q.get('machine')}."}, 400)
+                return self.reply({"dir": q.get("path") in test.there})
+
+            def do_POST(self):
+                b = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                test.posts.append(b)
+                machine = b.get("machine")
+                had = next((s for s in test.spaces if (s["machine"], s["folder"]) == (machine, b["path"])), None)
+                if not had:
+                    had = {"id": f"sp{len(test.spaces) + 1}", "name": b.get("name") or os.path.basename(b["path"]),
+                           "folder": b["path"], "machine": machine}
+                    test.spaces.append(had)
+                    existed = {}
+                else:
+                    existed = {"existed": True, "warning": "it's open now."}
+                return self.reply({"place": f"{machine}/{had['id']}" if machine else had["id"], **existed})
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with open(os.path.join(self.tmp, "service.json"), "w") as f:
+            json.dump({"port": server.server_port, "id": "me"}, f)
+        with open(os.path.join(self.tmp, "token"), "w") as f:
+            f.write("secret-token\n")
+        self.folder = os.path.join(self.tmp, "crescendo")
+        os.mkdir(self.folder)
+
+    def run_cli(self, *argv, code=0):
+        env = {**os.environ, "SHEPHERDR_DATA": self.tmp, "SHEPHERDR_TASK_STORE": os.path.join(self.tmp, "store"),
+               "SHEPHERDR_NO_MIGRATE": "1", "http_proxy": "http://127.0.0.1:1"}
+        r = subprocess.run([sys.executable, os.path.join(BIN, "shepherdr-task"), "spaces", *argv, "--json"],
+                           capture_output=True, text=True, env=env, cwd=self.tmp)
+        self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def test_adds_a_local_space_once(self):
+        made = self.run_cli("add", "crescendo", "--name", "Cres", "--icon", "🎵")
+        self.assertEqual(made, {"id": "sp1", "name": "Cres", "folder": self.folder, "machine": None, "existed": False})
+        self.assertEqual(self.posts, [{"path": self.folder, "name": "Cres", "icon": "🎵"}])
+        self.assertIn("Bearer secret-token", self.tokens)
+        link = os.path.join(self.tmp, "link")
+        os.symlink(self.folder, link)
+        for path in (self.folder + "/", link):
+            again = self.run_cli("add", path)
+            self.assertEqual((again["id"], again["existed"]), ("sp1", True), path)
+        self.assertEqual(len(self.posts), 1)
+        self.assertEqual(self.run_cli("list"), [{"id": "sp1", "name": "Cres", "folder": self.folder, "machine": None}])
+
+    def test_adds_a_space_on_a_linked_machine_once(self):
+        made = self.run_cli("add", "/srv/shop", "--on", "vmb")
+        self.assertEqual(made, {"id": "sp1", "name": "shop", "folder": "/srv/shop", "machine": "vmb", "existed": False})
+        self.assertEqual(self.posts, [{"path": "/srv/shop", "machine": "vmb"}])
+        self.assertTrue(self.run_cli("add", "/srv/shop", "--on", "vmb")["existed"])
+        self.assertEqual(len(self.spaces), 1)
+
+    def test_no_folder_no_space(self):
+        self.assertIn("no folder at", self.run_cli("add", "nowhere", code=1)["error"])
+        self.assertIn("on vmb", self.run_cli("add", "/srv/nowhere", "--on", "vmb", code=1)["error"])
+        self.assertIn("whole path", self.run_cli("add", "shop", "--on", "vmb", code=1)["error"])
+        self.assertIn("Couldn't reach gone", self.run_cli("add", "/srv/shop", "--on", "gone", code=1)["error"])
+        self.assertEqual(self.posts, [])
+
+    def test_another_app_on_the_port_never_gets_the_token(self):
+        self.health_id = "someone-else"
+        self.assertIn("isn't running", self.run_cli("list", code=1)["error"])
+        self.assertEqual(self.tokens, [None])
+
+    def test_no_service_here(self):
+        os.remove(os.path.join(self.tmp, "service.json"))
+        self.assertIn("isn't running", self.run_cli("add", "crescendo", code=1)["error"])
+
+    def test_only_listing_runs_without_asking(self):
+        sys.path.insert(0, BIN)
+        from shepherdr_task import launch
+        self.assertIn("Bash(/x/shepherdr-task spaces list:*)", launch.own_rules("/x/shepherdr-task"))
+        self.assertTrue(launch.own_command("/x/shepherdr-task", "/x/shepherdr-task spaces list --json"))
+        self.assertFalse(launch.own_command("/x/shepherdr-task", "/x/shepherdr-task spaces add /srv/shop"))
+
+
+if __name__ == "__main__":
+    unittest.main()
