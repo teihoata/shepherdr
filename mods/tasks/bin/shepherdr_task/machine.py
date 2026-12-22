@@ -12,9 +12,16 @@ import time
 HOME = os.path.expanduser("~")
 MAC = sys.platform == "darwin"
 
-# New tasks wait while the 1-minute load is over this many times the cores, or memory or the
+# New tasks wait while the 1-minute load stays over this many times the cores, or memory or the
 # fullest disk (home, /tmp) is over this share (%): Shepherdr's start limits, and its disk alert.
 HOLD = {"start_load": 1.0, "start_memory": 80, "start_disk": 90}
+# Sustained: the 5-minute load is over this share of the load limit too, so a brief spike holds nothing.
+# core/machines.js says the same two for the meters.
+LOAD5_SHARE = 0.75
+# Memory pressure (%): programs stalled waiting for memory for more than this share of the last minute. Never swap
+# in use: it stays full long after the pressure ends.
+PRESSURE = 10.0
+PRESSURE_FILE = "/proc/pressure/memory"
 # Past these the sidebar's meter turns red (Shepherdr's alert limits).
 ALERT = {"load": 1.5, "memory": 90, "disk": 90}
 
@@ -56,6 +63,19 @@ def _memory():
     return total, max(0, total - free) if total else 0
 
 
+def _mem_pressure():
+    """The share (%) of the last minute in which some program was stalled waiting for memory (Linux PSI's
+    `some avg60`), or None where the kernel doesn't say (macOS, PSI off or not built in)."""
+    if MAC:
+        return None
+    try:
+        with open(PRESSURE_FILE) as f:
+            m = re.search(r"^some\b.*?\bavg60=(\d+(?:\.\d+)?)", f.read(), re.M)
+    except OSError:
+        return None
+    return float(m.group(1)) if m else None
+
+
 def _disks():
     """Home and /tmp, once each when they're one disk: % full as df counts it (used over what an
     ordinary user could have)."""
@@ -78,15 +98,17 @@ def _disks():
 
 
 def sample():
-    """{at, cores, load, cpu, mem_total, mem_used, memory, disk, disks}: cpu is the 1-minute load
-    over the cores (%), memory in use (%), disk the fullest (%)."""
+    """{at, cores, load, load1, load5, cpu, mem_total, mem_used, memory, mem_pressure_avg60, disk, disks}:
+    cpu is the 1-minute load over the cores (%), memory in use (%), mem_pressure_avg60 the last minute's
+    memory stalls (%, None when unknown), disk the fullest (%). load is load1, its name before load5."""
     cores = os.cpu_count() or 1
-    load = os.getloadavg()[0]
+    load, load5 = os.getloadavg()[:2]
     total, used = _memory()
     disks = _disks()
-    return {"at": int(time.time() * 1000), "cores": cores, "load": round(load, 2), "cpu": round(load * 100 / cores),
+    return {"at": int(time.time() * 1000), "cores": cores, "load": round(load, 2), "load1": round(load, 2),
+            "load5": round(load5, 2), "cpu": round(load * 100 / cores),
             "mem_total": total, "mem_used": used, "memory": round(used * 100 / total) if total else 0,
-            "disk": max([d["pct"] for d in disks] or [0]), "disks": disks}
+            "mem_pressure_avg60": _mem_pressure(), "disk": max([d["pct"] for d in disks] or [0]), "disks": disks}
 
 
 def biggest(path, n=3, timeout=120):
@@ -136,11 +158,15 @@ def hold_limits(given=None):
 
 def hold_reason(h, limits=None):
     """Why new tasks wait on this machine, in plain words ("memory is 92% full"), or None when
-    there's room."""
+    there's room. A sample without load5 or mem_pressure_avg60 is judged on the rest."""
     lim = hold_limits(limits)
     if lim["start_memory"] is not None and h["memory"] > lim["start_memory"]:
         return "memory is %d%% full" % h["memory"]
-    if lim["start_load"] is not None and h["load"] > lim["start_load"] * h["cores"]:
+    pressure = h.get("mem_pressure_avg60")
+    if lim["start_memory"] is not None and pressure is not None and pressure > PRESSURE:
+        return "memory is short (programs waited on it %d%% of the last minute)" % round(pressure)
+    top = None if lim["start_load"] is None else lim["start_load"] * h["cores"]
+    if top is not None and h["load"] > top and h.get("load5", h["load"]) > top * LOAD5_SHARE:
         return "CPU is %d%% busy" % h["cpu"]
     if lim["start_disk"] is not None and h["disk"] > lim["start_disk"]:
         return "disk is %d%% full" % h["disk"]

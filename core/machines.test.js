@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { planRows, meterWords, windowWords, whyWords, freshWords, healthReadWords, noHealthWords, noPlanWords, cliTitle, readOld,
-  meterSub, healthErrorWords, span } from "./machines.js";
+  meterSub, healthErrorWords, healthMeters, span } from "./machines.js";
 
 const NOW = Date.UTC(2026, 10, 4, 12, 0);
 const health = { cpu: 12, load: 0.5, cores: 8, memory: 40, mem_used: 8 * 2 ** 30, mem_total: 32 * 2 ** 30, disk: 22, disks: [{ path: "/", pct: 22, free_gb: 300 }] };
@@ -8,6 +8,19 @@ const health = { cpu: 12, load: 0.5, cores: 8, memory: 40, mem_used: 8 * 2 ** 30
 test("a machine's meter says its health, then each plan's least left", () => {
   const s = { health, limits: { claude: { state: "ok", at: NOW, windows: [{ name: "5-hour", used: 30, resets_at: NOW + 3600e3 }, { name: "Weekly", used: 81 }] } } };
   expect(meterWords(s)).toBe("CPU 12% · Memory 40% · Disk 22% · Claude Code 19% left");
+});
+
+test("the meters say New tasks wait when shepherdr-task holds them: sustained load, memory pressure", () => {
+  const level = (name, over, hold) => healthMeters({ health: { ...health, ...over }, hold }).find((m) => m.name === name).level;
+  expect(level("CPU", { load: 9, load5: 1 })).toBe("ok");
+  expect(level("CPU", { load: 9, load5: 7 })).toBe("busy");
+  expect(level("CPU", { load: 9 })).toBe("busy");   // a machine on an older version sends no load5
+  expect(level("CPU", { load: 9, load5: 9 }, { start_load: null })).toBe("ok");
+  expect(level("Memory", { mem_pressure_avg60: 23.4 })).toBe("busy");
+  expect(level("Memory", { mem_pressure_avg60: 10 })).toBe("ok");
+  expect(level("Memory", { mem_pressure_avg60: null })).toBe("ok");
+  expect(level("Memory", { mem_pressure_avg60: 23.4 }, { start_memory: null })).toBe("ok");
+  expect(healthMeters({ health: { ...health, mem_pressure_avg60: 23.4 } })[1].detail).toBe("8 GB of 32 GB · Programs waited on it 23% of the last minute");
 });
 
 test("an agent with no usage source says so; one with a source is never listed twice", () => {
