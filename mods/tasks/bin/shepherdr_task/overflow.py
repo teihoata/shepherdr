@@ -18,7 +18,7 @@ import secrets
 
 from .base import Fail, git, now
 from .github import released, remote_of
-from .launch import base_ref, current_base, set_branch
+from .launch import base_ref, core_spaces, current_base, everything_of, set_branch, space_for_folder, spaces_there
 from .machines import _remote_python, connected_machines
 from .queues import EXT_EVERY, ext_state, machine_hold
 from .settings import (
@@ -275,7 +275,7 @@ def send(s, t, budget, report, at):
     o.update(asked=at, unsure=True)  # saved before it goes: a tick that dies now asks again, never starts it here
     s.dirty = True
     try:
-        body = json.dumps(parcel(s, t, key))
+        body = json.dumps({**parcel(s, t, key), "space": space_of(to, o["folder"])})
         with released(s):
             ref, why, sure = answer(remote_run(to, ["_take", "--folder", o["folder"], "--json", "--task", body]))
     except (Fail, OSError) as e:
@@ -355,6 +355,13 @@ def refuse_moved(s, t):
         raise Fail(f"{s.name(t)} is on its way to {o['to']}, which hasn't answered yet, so it may have started there. Try again once it has.")
 
 
+def space_of(machine, folder):
+    """The space this machine keeps for that folder there, when one does (the serving machine names every machine's)."""
+    link = next((m for m in connected_machines() if m.get("name") == machine), {})
+    return next((x["id"] for x in spaces_there(machine, link.get("id")) if os.path.basename(folder) == os.path.basename(x["folder"].rstrip("/"))
+                 and folder.endswith(x["folder"].rstrip("/").lstrip("~"))), None)
+
+
 KEEP = ("prompt", "agent", "model", "effort", "speed", "perm", "flags", "reviewer", "reviewers", "reviewer_model", "reviewer_effort",
         "reviewer_speed", "pr_title", "pr_body", "pr_draft")
 
@@ -397,7 +404,7 @@ def parcel(s, t, key):
             "branch": t.get("branch"), "pr": (t.get("pr") or {}).get("number")}
 
 
-def take(s, d, space):
+def take(s, d):
     """The other machine's side (`_take`): the task joins the queue here, once per key, and starts as any queued one.
     {ref}, or {refused: why} with nothing kept."""
     from .commands import take_pr
@@ -407,6 +414,9 @@ def take(s, d, space):
     hold = machine_hold()
     if hold:
         return {"refused": f"{hold}."}
+    space = space_for_folder(s.loc["folder"]) or d.get("space") or everything_of(core_spaces())
+    if not space:
+        return {"refused": "No space there works in this repo."}
     if not worktrees_on(s, space):
         return {"refused": "Tasks there work in the folder itself, not in a worktree of their own."}
     t = s.new(d["title"], d["fields"].pop("prompt", ""), "worktree")

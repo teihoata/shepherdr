@@ -146,7 +146,7 @@ def cmd_add(args):
 def cmd_take(args):
     """_take: another machine, too busy, hands a queued task over (overflow.py)."""
     with open_store(args) as s:
-        got = take(s, json.loads(args.task), space_for_folder(s.loc["folder"]) or default_space())
+        got = take(s, json.loads(args.task))
     ensure_scheduler_quietly()
     say(args, got, got.get("ref") or got["refused"])
 

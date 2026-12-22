@@ -12187,6 +12187,7 @@ class OverflowMove(unittest.TestCase):
         self.there = os.path.join(self.tmp, "desktop", "app")
         subprocess.run(["git", "clone", "-q", self.folder, self.there], check=True)
         self.t0 = int(time.time() * 1000)
+        self.space_there, self.kept = "sp7", []
         self.hold, self.hold_there, self.fits, self.lost, self.calls = "laptop's memory is 92% full", None, {}, None, []
         self.conf = {"here": "laptop", "everywhere": {"machine": {"overflow_to": ["desktop"]}, "worker": {"agent": "claude", "model": "opus", "effort": "high"},
                                                       "tasks": {"review_rounds": 2, "merge": "checks", "proof": False}},
@@ -12203,7 +12204,9 @@ class OverflowMove(unittest.TestCase):
                   mock.patch.object(overflow, "look", look), mock.patch.object(cli, "remote_run", self.remote),
                   mock.patch.object(overflow, "worker_argv", settings.worker_argv), mock.patch.object(self.tick, "worker_argv", settings.worker_argv),
                   mock.patch.object(self.commands, "worker_argv", settings.worker_argv),
-                  mock.patch.object(self.commands, "space_for_folder", lambda folder, caller=None: None),
+                  mock.patch.object(overflow, "space_for_folder", lambda folder: self.space_there),
+                  mock.patch.object(overflow, "core_spaces", lambda: []),
+                  mock.patch.object(overflow, "spaces_there", lambda machine, core_id=None: self.kept),
                   mock.patch.object(overflow, "ext_state", self.state_there)):
             p.start()
             self.addCleanup(p.stop)
@@ -12350,6 +12353,18 @@ class OverflowMove(unittest.TestCase):
         self.assertIn("needs an update", self.here()["overflow"]["tried"]["desktop"]["why"])
         self.assertEqual(self.tasks(self.there), [])
         self.assertEqual(self.here()["state"], "queued")
+
+    def test_its_space_there_the_folders_own_else_the_one_kept_here_else_it_stays(self):
+        self.queued()
+        self.after(0)
+        self.space_there = None
+        self.after(120)
+        self.assertEqual(self.here()["overflow"]["tried"]["desktop"]["why"], "No space there works in this repo.")
+        self.assertEqual(self.tasks(self.there), [])
+        self.kept = [{"id": "sp1", "folder": "/work/other"}, {"id": "sp9", "folder": self.there}]
+        self.after(185)
+        t = self.tasks(self.there)[0]
+        self.assertEqual((t["space"], t["queue"]["space"]), ("sp9", "sp9"))
 
     def test_a_lost_answer_never_makes_two(self):
         ref = self.queued()
