@@ -38,7 +38,8 @@ OWN = ["ready", "reviewed", "status", "alert", "feedback", "show", "list", "wher
 SECRET = ["ask", "cancel", "run", "env", "list"]
 # shepherdr-artifact's verbs a worker uses for its proof (#866): Codex's sandbox can't write its store,
 # so they run escalated and never ask either. Never --custom (a panel installs code in the window).
-ARTIFACT = ["guide", "new", "publish", "update", "show", "list", "link", "preview", "where"]
+ARTIFACT = ["guide", "new", "publish", "quick", "update", "show", "list", "link", "preview", "where"]
+# `quick` also never asks a Claude Code worker: it publishes only Markdown, pictures and clips, privately.
 # Committing as it goes (#866): Codex keeps every .git read-only in its sandbox, a worktree's
 # (the main checkout's .git) too, so a Codex worker's `git add`/`git commit` run escalated. Only
 # these, as one plain command with no git options before the verb (-c, -C, --git-dir...).
@@ -65,6 +66,9 @@ def own_rules(path):
     sp = secret_path()
     for p in [sp, "shepherdr-secret"] if sp and re.fullmatch(r"[\w@%+=:,./-]+", sp) else []:
         rules += [f"Bash({p} {verb}:*)" for verb in SECRET]
+    ap = artifact_path()  # its one-command publish (ARTIFACT)
+    for p in [ap, "shepherdr-artifact"] if ap and re.fullmatch(r"[\w@%+=:,./-]+", ap) else []:
+        rules += [f"Bash({p} quick:*)"]
     # The task's browser (HERD-57): every shepherdr-browser command, as the brief writes it.
     bp = browser_path()
     for p in [bp, "shepherdr-browser"] if bp and re.fullmatch(r"[\w@%+=:,./-]+", bp) else []:

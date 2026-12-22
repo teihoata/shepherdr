@@ -29,6 +29,21 @@ shepherdr-artifact update <id> ./report --note "what changed"     # a new versio
   and fix what is cut off, tiny or unreadable.
 - The page's title is shown above it: start with the content. No emojis.
 
+## Without a folder
+
+For a report or a proof that is words, pictures and clips, `quick` builds the page in the starter
+style, publishes it and prints its id and link:
+
+```sh
+shepherdr-artifact quick --task SHOP-4 --proof --title "<the task's full title> · Proof" proof.md
+```
+
+It takes `.md` files, pictures (`.png .jpg .jpeg .webp .gif`) and clips (`.mp4 .webm .mov`), or
+`--text "..."` (Markdown, shown first). The page follows the order you give them. In Markdown, put
+`![The caption](after.png)` on a line of its own to show a file there (named from the Markdown
+file's folder); a file no line shows is captioned by its name. It draws headings, paragraphs,
+lists, links, bold, italic and fenced code, not tables: for those, or a new version, make a folder.
+
 ## The starter style
 
 Start from this, so the page looks at home in light and dark, on a phone and on a desktop.
