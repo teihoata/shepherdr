@@ -24,7 +24,7 @@ from .base import run
 
 # What the person does from the window, the web app or a menu: run there whole, result read back.
 ACTIONS = {"add", "start", "done", "accept", "reopen", "unarchive", "archive", "edit", "rm", "review", "review-more", "star",
-           "fix", "merge", "resume", "switch", "stop", "reply"}
+           "fix", "merge", "resume", "switch", "stop", "reply", "_take"}
 READS = {"list", "show", "where"}
 WAIT = 25.0      # the window stops a command at 30 s: answer before that
 PENDING = 75     # exit code: still running there, follow it with _job
@@ -129,7 +129,7 @@ def gone(argv, machine, maybe):
     msg = (f"Lost the link to {machine} as the action started, and it hasn't come back: it may have run there. "
            "Check the task once the link is back." if maybe else
            f"Can't reach {machine}: its link is down, and nothing was run there. Try again once it's back.")
-    return _say(argv, 1, {"error": msg, "machine": machine})
+    return _say(argv, 1, {"error": msg, "machine": machine, "maybe": bool(maybe)})
 
 
 def follow(machine, job, argv, deadline, restart=None, maybe=False):

@@ -4,6 +4,7 @@
 // status) comes in as arguments, so nothing here reads Herdr.
 // Shared core: the source is core/tasks.js; bin/sync-shared copies it into the mods in lib/COPIES.
 import { REASONS } from "./needs.js";
+import { overflowWords } from "./machines.js";
 
 // An agent's own status, most urgent first.
 export const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -218,6 +219,8 @@ export function holdingItems(items, truth) {
 // Why a queued task waits: the tasks it comes after that aren't done, else its machine is too busy. Nothing waits
 // for room (3.2: no limit on how many tasks run at once).
 export function queueReason(list, task) {
+  // It moved to another machine, or is on its way: it never starts here.
+  if (task.overflow?.to) return overflowWords(task.overflow);
   const byId = new Map(list.tasks.map((x) => [x.id, x]));
   const wait = (task.after ?? []).filter((i) => byId.has(i) && byId.get(i).state !== "done");
   // Another folder's or machine's task (shepherdr-task --after WEB-2, vm-b:HAT-12): its state as
@@ -228,7 +231,7 @@ export function queueReason(list, task) {
   if (wait.length || ext.length) return `after ${[...wait.map((i) => `"${byId.get(i).title ?? ""}"`), ...ext].join(", ")}`;
   // In plain words, as shepherdr-task's queue_reason: its machine too busy (shepherdr-task tick's "held": "vm-a's memory is
   // 92% full", HERD-40).
-  return task.held ? `Waits: ${task.held}` : "Starts soon";
+  return task.held ? overflowWords(task.overflow) ?? `Waits: ${task.held}` : "Starts soon";
 }
 
 // Minutes left show from the agent's very first estimate on: a rough guess beats none (DECISIONS.md,

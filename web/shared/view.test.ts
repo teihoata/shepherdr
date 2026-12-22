@@ -36,6 +36,7 @@ test('a finished task says how it ended', () => {
 test('a row\'s second line: nothing for a plain task not started yet', () => {
   expect(taskLine(task({ status: 'todo' }))).toBe('')
   expect(taskLine(task({ status: 'queued', afterTitle: 'Fix typo' }))).toBe('Starts after Fix typo')
+  expect(taskLine(task({ status: 'queued', afterTitle: 'Fix typo', waits: 'laptop is busy · moved to desktop' }))).toBe('laptop is busy · moved to desktop')
   expect(taskLine(task({ status: 'need', report: { msg: 'Which provider?' } }))).toBe('Which provider?')
   expect(taskLine(task({ status: 'need', blocked: 'prompt' }))).toBe('Waiting at a prompt')
   expect(taskLine(task({ status: 'work', schedule: 'Morning brief' }))).toBe('Started by its schedule')

@@ -616,6 +616,21 @@ def core_spaces():
     return [x for x in spaces if isinstance(x, dict) and x.get("id") and "/" not in str(x["id"]) and not x.get("machine") and x.get("folder")]
 
 
+def spaces_there(machine, core_id=None):
+    """The spaces the serving machine keeps for a linked one, by its link's name or its core's id: [{id, folder, ...}].
+    [] on a machine that serves nothing: that one's own document knows only itself."""
+    from .base import SESSION
+    path = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"),
+                        "herdr-core", SESSION, "docs.json")
+    try:
+        with open(path) as f:
+            spaces = ((json.load(f).get("shepherdr") or {}).get("value") or {}).get("spaces") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    names = {machine, f"@{core_id}"} if core_id else {machine}
+    return [x for x in spaces if isinstance(x, dict) and x.get("id") and x.get("folder") and x.get("machine") in names]
+
+
 def _at_home(folder):
     return bool(folder) and os.path.realpath(os.path.expanduser(folder)) == os.path.realpath(HOME)
 

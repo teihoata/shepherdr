@@ -14,7 +14,7 @@ from .base import bundle, ENTRY, Fail, guard, run, STORE, sync_held, VERSION
 from .agents import LINE_MAX, ROW_MAX, SUMMARY_MAX
 from .launch import cmd_allow, name_tabs
 from .commands import (
-    cmd_accept, cmd_add, cmd_alert, cmd_archive, cmd_config, cmd_edit, cmd_fix, cmd_list, cmd_merge, cmd_ready, cmd_reply,
+    cmd_accept, cmd_add, cmd_alert, cmd_archive, cmd_config, cmd_edit, cmd_fix, cmd_list, cmd_merge, cmd_ready, cmd_reply, cmd_take,
     cmd_resume, cmd_review, cmd_review_more, cmd_reviewed, cmd_rm, cmd_show, cmd_start, cmd_state, cmd_status,
     cmd_setup_failed, cmd_stop, cmd_switch, cmd_unarchive, cmd_where,
 )
@@ -544,6 +544,11 @@ def main():
     c.add_argument("--sandboxed", action="store_true")  # Codex's: its proof and commits run escalated (#866)
     c.add_argument("--auto-review", action="store_true")  # Codex's Approve for me: its own review answers the rest (#1464)
     c.set_defaults(fn=cmd_allow, json=False)
+    c = sub.add_parser("_take")  # another machine, too busy, hands a queued task over (overflow.send)
+    c.add_argument("--folder", required=True)
+    c.add_argument("--task", required=True)
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=cmd_take)
     c = sub.add_parser("_outbox")  # another machine fetching the Assistants' answers left here for it (machines.replies_pass)
     c.add_argument("--for", dest="for_", required=True)
     c.set_defaults(fn=cmd_outbox, json=False)

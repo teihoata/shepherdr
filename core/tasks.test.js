@@ -83,6 +83,11 @@ test("why a queued task waits", () => {
   expect(queueReason({ ...l, config: { max_running: 1 } }, l.tasks[2])).toBe("Starts soon");
   expect(queueReason(l, { id: 4, state: "queued", held: "vm-a's memory is 92% full" })).toBe("Waits: vm-a's memory is 92% full");
   expect(queueReason(l, { id: 4, state: "queued" })).toBe("Starts soon");
+  // overflow: where it went, busy or not now; why it couldn't, only while it is held
+  expect(queueReason(l, { id: 4, state: "queued", overflow: { from: "vm-a", to: "vm-b", ref: "WEB-2" } })).toBe("vm-a is busy · moved to vm-b");
+  const overflow = { from: "vm-a", tried: { "vm-b": { code: "no-repo" } } };
+  expect(queueReason(l, { id: 4, state: "queued", held: "vm-a's memory is 92% full", overflow })).toBe("vm-a is busy · vm-b can't take it: it doesn't have this repo");
+  expect(queueReason(l, { id: 4, state: "queued", overflow })).toBe("Starts soon");
 });
 
 test("what the agent last said, with minutes from its very first estimate", () => {

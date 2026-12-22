@@ -51,6 +51,19 @@ export const healthWords = (s) => healthMeters(s).map((m) => `${m.name} ${m.pct}
 // A meter's line under its bar: its numbers, and what its level means.
 export const meterSub = (m) => m.detail + (m.level === "over" ? " · Over its alert limit" : m.level === "busy" ? " · New tasks wait" : "");
 
+// Overflow (shepherdr-task's overflow.py, kept on the task as "overflow"): a waiting task's line while its machine is busy,
+// where it went or why it couldn't. Null: nothing to say. A code not here says shepherdr-task's own words.
+const CANT = { "not-linked": "it isn't linked", unreachable: "it can't be reached", busy: "it's busy too", "no-repo": "it doesn't have this repo",
+  "no-commit": "it doesn't have the latest commit", "no-agent": "the task's agent isn't installed there" };
+export function overflowWords(o) {
+  if (!o) return null;
+  const busy = `${o.from ?? "This computer"} is busy`, plain = (why) => String(why ?? "").replace(/\.$/, "");
+  if (o.to) return `${busy} · ${o.ref ? "moved" : "moving"} to ${o.to}`;
+  if (o.stays) return `${busy} · ${plain(o.stays.why)}`;
+  const tried = Object.entries(o.tried ?? {}).map(([m, x]) => `${m} can't take it: ${CANT[x.code] ?? plain(x.why)}`);
+  return tried.length ? [busy, ...tried].join(" · ") : null;
+}
+
 // The CLIs with a usage source; any other installed agent says "No usage info".
 export const READS = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode", elevenlabs: "ElevenLabs" };
 // A number older than this says how old it is.
