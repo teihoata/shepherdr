@@ -560,6 +560,18 @@ class SessionNote(unittest.TestCase):
         _, asked = self.run_hook("coordinator", stdin="")
         self.assertEqual(asked.split(), ["_session-note", "t5"])
 
+    def test_its_artifact_words_are_about_pages(self):
+        """Artifacts are pages since the recipe format went: the note says so, and the script parses."""
+        import subprocess
+        hook = os.path.join(ROOT, "hooks", "session-note.sh")
+        with open(hook, encoding="utf-8") as f:
+            text = f.read()
+        self.assertNotIn("recipe", text.lower())
+        for words in ("index.html", "shepherdr-artifact publish", "shepherdr-artifact guide"):
+            self.assertIn(words, text)
+        out = subprocess.run(["bash", "-n", hook], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+
     def test_outside_herdr_it_says_nothing(self):
         out, asked = self.run_hook(None, "")
         self.assertEqual(out, "")
