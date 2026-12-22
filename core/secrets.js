@@ -111,38 +111,50 @@ const NOT_SECRET = /(?:^|_)(?:PUBLIC|PUBLISHABLE|PRIMARY|FOREIGN|CACHE|SORT|PART
 const GIVE = "(?:paste|send|share|give|provide|set|add|enter|drop|supply|export|create|generate)";
 const ASKING = new RegExp([
   // "I need", "I'll also need"; not "I need to rename …"
-  "\\b(?:i|we)(?:['’]ll|['’]d| will| would| do| still| also| now)*\\s+need(?!ed|s|\\s+to\\b)",
-  "\\bneed to (?:get|have) (?:your|a|an|the)\\b",
+  "\\b(?:i|we)(?:['’]ll|['’]d| will| would| do| still| also| now)*\\s+need(?!ed|s|\\s+to\\b)(?: you to " + GIVE + ")?",
+  "\\bneed to (?:get|have)\\b",
   "\\bneeds? your\\b",
   `\\b(?:can|could|would|will) you\\s+(?:please\\s+)?${GIVE}\\b`,
   `\\bplease\\s+${GIVE}\\b`,
-  "\\b(?:paste|share|drop) (?:me )?your\\b",
+  "\\b(?:paste|share|drop) (?:me )?(?=your\\b)",
   "\\b(?:send|give) me\\b",
-  `\\byou(?:['’]ll| will)? need to ${GIVE}\\b`,
-  "\\bwhat(?:['’]s| is) your\\b",
+  "\\bwhat(?:['’]s| is)(?= your\\b)",
   "\\bdo you have\\b",
-].join("|"), "i");
+].join("|"), "gi");
+// What may stand between the asking words and the name, so the name is what's asked for: "your", "a new", or a
+// phrase ending in what it is ("your Stripe API key (").
+const DET = "(?:your|the|a|an|my|our|me|us|new|valid|real|live|test|value|of|for)";
+const GAP = `(?:\\s|[*_\`"'(])*(?:(?:${DET}\\s+)*|(?:[\\w'’-]+\\s+){0,4}?(?:key|token|secret|password)s?\\s*(?:[(:,—–-]\\s*|as\\s+)?)[*_\`"'(]*`;
+const NAMED = "[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\\b";
+const OBJECT = new RegExp(`^${GAP}${NAMED}(?:[*_\`"')]*\\s*(?:,|and\\b|&|or\\b)${GAP}${NAMED})*`);
 const NOT_ASKING = /\bno need\b|\b(?:don['’]?t|do not|doesn['’]?t|does not|never|no longer)\s+(?:(?:you|i|we)\s+)?(?:need|paste|send|share)/i;
+// the name belongs to code or an example file, not to the person
+const IN_CODE = /process\.env\.|os\.environ|\.env\.(?:example|sample|template)/i;
 const ABOUT_SECRET = /\b(?:key|token|secret|password|credential)s?\b/i;
+// "Set it as NAME." and a list line that is just the name, perhaps with a note after it
+const SET_IT = /^\W*(?:set|put|save|add|name|call) (?:it|that|this)(?: in)? (?:as|to|under) [*_`"']*[A-Z0-9_]+[*_`"']*\W*$/i;
+const ITEM = /^\s*(?:[-*•]|\d+[.)])\s+[*_`"']*[A-Z][A-Z0-9_]+[*_`"']*\s*(?:$|[(:—–]|- )/;
 const LIST_LINE = /^\s*(?:[-*•]|\d+[.)])\s/;
 
 const secretNames = (s) => (s.match(ENV) ?? []).filter((n) => SECRET_PART.test(n) && !NOT_SECRET.test(n) && NAME.test(n));
 
 /** The secrets an agent's plain message asks the person for, by name (at most 3, in the order they're named). */
 export function askedSecrets(text) {
-  // code blocks and quoted lines are someone else's words
+  // code blocks (fenced or indented) and quoted lines are someone else's words
   const lines = String(text ?? "").replace(/^[ \t]*(```|~~~)[\s\S]*?(?:^[ \t]*\1[^\n]*$|(?![\s\S]))/gm, "")
-    .split("\n").filter((l) => l.trim() && !/^\s*>/.test(l));
+    .split("\n").filter((l) => l.trim() && !/^\s*>/.test(l) && (LIST_LINE.test(l) || !/^(?: {4}|\t)/.test(l)));
   const parts = lines.flatMap((l) => l.split(/(?<=[.!?])\s+/));
   const found = new Set();
-  const take = (s) => { if (s != null && !NOT_ASKING.test(s)) for (const n of secretNames(s)) found.add(n); };
+  const take = (s) => { for (const n of secretNames(s)) found.add(n); };
   parts.forEach((s, i) => {
-    if (!ASKING.test(s) || NOT_ASKING.test(s)) return;
-    take(s);
-    // "I need your Stripe key. Put it in as STRIPE_API_KEY."
-    if (ABOUT_SECRET.test(s) || secretNames(s).length) { take(parts[i - 1]); take(parts[i + 1]); }
-    // "I need these:" and the list under it
-    if (/:[*_\s]*$/.test(s)) for (let j = i + 1; j < parts.length && (j === i + 1 || LIST_LINE.test(parts[j])); j++) take(parts[j]);
+    if (NOT_ASKING.test(s) || IN_CODE.test(s)) return;
+    const asks = [...s.matchAll(ASKING)];
+    if (!asks.length) return;
+    for (const m of asks) take(OBJECT.exec(s.slice(m.index + m[0].length))?.[0] ?? "");
+    // "I need your Stripe key. Set it as STRIPE_API_KEY."
+    if (ABOUT_SECRET.test(s)) for (const near of [parts[i - 1], parts[i + 1]]) if (near && SET_IT.test(near)) take(near);
+    // "I need these:" and the names listed under it
+    if (/:[*_\s]*$/.test(s)) for (let j = i + 1; j < parts.length && LIST_LINE.test(parts[j]); j++) if (ITEM.test(parts[j])) take(parts[j]);
   });
   return [...found].slice(0, 3);
 }

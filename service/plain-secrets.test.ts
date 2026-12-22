@@ -2,7 +2,7 @@
 // askedSecrets), and saving it tells that agent by name though it has no ask label. A fake hub; hc and
 // shepherdr-secret are never run for a real secret.
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askedSecrets } from "../core/secrets.js";
@@ -15,6 +15,8 @@ const hits: [string, string[]][] = [
   ["I'll need your database password. Set it as DATABASE_PASSWORD.", ["DATABASE_PASSWORD"]],
   ["I need two things:\n- **GITHUB_TOKEN**\n- AWS_SECRET_ACCESS_KEY\n\nThen I'll run it.", ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"]],
   ["The tests need a key. Can you add SENDGRID_API_KEY to the space?", ["SENDGRID_API_KEY"]],
+  ["Please paste your Stripe API key (STRIPE_API_KEY).", ["STRIPE_API_KEY"]],
+  ["Please send me your STRIPE_API_KEY and GITHUB_TOKEN.", ["STRIPE_API_KEY", "GITHUB_TOKEN"]],
   ["What is your SLACK_CLIENT_SECRET?", ["SLACK_CLIENT_SECRET"]],
   ["Do you have an NPM_TOKEN I can use?", ["NPM_TOKEN"]],
 ];
@@ -29,8 +31,18 @@ const misses = [
   "Can you set MAX_TOKENS higher?",
   "Please set NEXT_PUBLIC_API_KEY and TOKEN_URL.",
   "I need your API key to carry on.",
+  "I need your OK on these:\n- rename STRIPE_API_KEY\n- drop GITHUB_TOKEN",
+  "Do you have a preference between STRIPE_API_KEY and STRIPE_SECRET_KEY?",
+  "Please add STRIPE_API_KEY to .env.example.",
+  "I need process.env.STRIPE_API_KEY read lazily.",
+  "To run it yourself, you'll need to set STRIPE_API_KEY in .env.",
+  "An example:\n\n    # please set your STRIPE_API_KEY",
   "Please add the README section.\n\nLater, unrelated.\n\nThe code checks GITHUB_TOKEN.",
 ];
+
+test("a neighbouring sentence that only mentions another name gets no button", () => {
+  expect(askedSecrets("Please set STRIPE_API_KEY. The code also reads GITHUB_TOKEN from CI.")).toEqual(["STRIPE_API_KEY"]);
+});
 
 test("asks for a named secret are caught", () => {
   for (const [text, names] of hits) expect([text, askedSecrets(text)]).toEqual([text, names]);
@@ -62,7 +74,9 @@ test("no button once kept or declined, or while a masked card for it is open", (
 
 test("saving from the button tells the agent by name, though it has no ask label", async () => {
   const dir = mkdtempSync(join(tmpdir(), "plain-secrets-"));
-  const env = { SHEPHERDR_HOME: dir, SHEPHERDR_SECRET_VAULT: join(dir, "vault.json") };
+  // no record of another machine keeping the secrets (CORE), and an hc that refuses: never forwarded to a real vault
+  writeFileSync(join(dir, "hc"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const env = { SHEPHERDR_HOME: dir, SHEPHERDR_SECRET_VAULT: join(dir, "vault.json"), SHEPHERDR_SECRET_CORE: dir, PATH: `${dir}:${process.env.PATH}` };
   const was = Object.keys(env).map((k) => [k, process.env[k]] as const);
   Object.assign(process.env, env);
   try {
