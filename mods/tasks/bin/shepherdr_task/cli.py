@@ -305,6 +305,8 @@ def main():
                                      "person first, then how it was checked; file names only where they help; never one dense "
                                      "paragraph. Folded under Details in the Accept card")
     c.add_argument("--proof", help="its proof artifact's id (shepherdr-artifact publish prints it); default: its newest artifact titled \"... · Proof\"")
+    c.add_argument("--no-proof", metavar="WHY", help="with Proof on and no proof artifact: why there is none, in one line, "
+                                                    "shown on the Accept card (ready refuses without one or the other)")
     c.add_argument("--agents-md", help="\"For AGENTS.md\": one line about setting up or testing this repo that the next agent "
                                        "would need and AGENTS.md lacks; the Assistant decides whether to add it")
     c.add_argument("--pr", help="take a pull request already open, by its number (#1155): its review, checks and Accept go there "

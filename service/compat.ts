@@ -499,6 +499,7 @@ export class Compat {
         ...((arts) => (arts.length ? { artifacts: arts } : {}))(taskArtifacts(this.rawArts, { ref: r.ref, folder: r.folder, machine: r.machine ?? null, agents: r.agents, proof: r.proof },
           r.machine ? [] : (r.logs ?? []).flatMap((p: string) => this.taskLogs?.ids(p) ?? []))),
         ...(r.proof ? { proof: r.proof } : {}),
+        ...(r.noProof ? { noProof: r.noProof } : {}),
         ...(r.review ? { review: r.review } : {}),
         ...(r.reviewerNotice ? { reviewerNotice: r.reviewerNotice } : {}),
         // the task's browser (agent-browser), relayed for this machine's tasks

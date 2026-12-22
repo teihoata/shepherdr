@@ -453,6 +453,8 @@ def cmd_show(args):
         text.append(f"needs the person: {v['why']}")
     if v.get("proof"):
         text.append(f"proof: {v['proof']['title']} ({v['proof']['id']})")
+    if v.get("no_proof"):
+        text.append(f"no proof: {v['no_proof']}")
     if v.get("after_accept"):
         from .after_accept import describe
         text.append(f"when accepted: {describe(v['after_accept'])}")
@@ -780,6 +782,17 @@ def cmd_ready(args):
                 if not merged_pr:
                     raise Fail("The worktree is gone. Restore it before saying ready with an open pull request.")
         refused = unmoved or collides or review_refusal(s, t, wt)
+        proof = asked = None
+        why = " ".join(str(getattr(args, "no_proof", None) or "").split())[:300]
+        if not refused:
+            # Its proof artifact (--proof <id>, else its newest one titled "... · Proof"), linked from
+            # the person's Accept card. Proof on asks for one, or for why there is none.
+            proof = find_proof(s, t, getattr(args, "proof", None))
+            asked = next((x["value"] for x in task_settings(s, t) if x["label"] == "Proof"), False)
+            if asked and not proof and not why:
+                refused = (f"{s.name(t)} has no proof artifact, and Proof is on. Publish one (shepherdr-artifact publish "
+                           "<dir> --task <task> --proof) and run ready again with --proof <its id>, or, when there is "
+                           "nothing to show, with --no-proof \"<why>\".")
         if refused:
             # Kept (the task's line says why it waits); refused after the store is saved.
             s.dirty = True
@@ -793,14 +806,14 @@ def cmd_ready(args):
                     t.pop("details", None)
             elif details:
                 t["details"] = details
-            # Its proof artifact (--proof <id>, else its newest one titled "... · Proof"), linked from
-            # the person's Accept card.
-            proof = find_proof(s, t, getattr(args, "proof", None))
             if proof:
                 t["proof"] = proof
             else:
                 t.pop("proof", None)
-            asked = next((x["value"] for x in task_settings(s, t) if x["label"] == "Proof"), False)
+            if asked and not proof:
+                t["no_proof"] = why
+            else:
+                t.pop("no_proof", None)
             note = " ".join(str(args.agents_md or "").split())
             if note:
                 # "For AGENTS.md": what the next agent would need about setting up or testing this
@@ -862,9 +875,8 @@ def cmd_ready(args):
                     "Stop any you don't need (a server, a watcher).")
         if proof:
             msg += f" Proof: {proof['title']}."
-        elif asked:
-            msg += (" No proof artifact found, and your Settings block asks for one: publish it (shepherdr-artifact), "
-                    "then run ready again with --proof <its id>.")
+        elif t.get("no_proof"):
+            msg += f" No proof: {t['no_proof']}"
         v = view(s, t)
     say(args, v, msg)
     if msg.startswith(f"{s.name(t)} {READY_BUT}"):
