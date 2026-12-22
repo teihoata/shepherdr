@@ -534,6 +534,7 @@ def tick_turn(s, report):
             waits = bool(waiting_ext(t))
         if waits:
             if t.pop("held", None):  # waits for something else now
+                t.pop("held_at", None)
                 s.dirty = True
             continue
         # Its machine too busy (HERD-40): it, and every one after it, waits with why.
@@ -542,6 +543,10 @@ def tick_turn(s, report):
             t["held"] = held
             if not held:
                 t.pop("held")
+                t.pop("held_at", None)
+            s.dirty = True
+        if held and not t.get("held_at"):  # since when, whatever the reason turns into (overflow.py)
+            t["held_at"] = now()
             s.dirty = True
         if held:
             continue

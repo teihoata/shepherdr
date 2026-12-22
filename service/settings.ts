@@ -16,7 +16,7 @@ import * as M from "../core/machines.js";
 import * as HC from "../core/host.js";
 import type { SettingRow, SettingSection } from "../web/shared/types.ts";
 
-const { TASK_ROWS, DEFAULTS, wordFor, valueFor, ROLES: CORE_ROLES, NOTES: CORE_NOTES, ABOUT, BACKUP, REACTIONS, SUGGESTIONS, FEEDBACK, feedbackRepo, upgradeReactions, BASE, BRANCH, branchPattern, FLAGS, flagWords, MACHINES, OLD_NAMES, SECTIONS,
+const { TASK_ROWS, DEFAULTS, wordFor, valueFor, ROLES: CORE_ROLES, NOTES: CORE_NOTES, ABOUT, BACKUP, REACTIONS, SUGGESTIONS, FEEDBACK, feedbackRepo, upgradeReactions, BASE, OVERFLOW, BRANCH, branchPattern, FLAGS, flagWords, MACHINES, OLD_NAMES, SECTIONS,
   WEB, CODEX_PERMS, CODEX_PERM, codexPermOf, LEFTOVERS, modelLabel, roleSel, otherCli, otherCliWords, backupProblem, homeAbout, webState, fromWord, LOADING_AGENTS, RESET, machineLabel } = C as any;
 const { HOLD } = M as any;
 const TEMPLATES = join(HOME, ".config", "herdr-core", "templates");
@@ -59,8 +59,12 @@ const LIMITS = MACHINES.limits.map((l: any) => ({ ...l, label: l.title, ...LIMIT
 // a stepper's choices in words, low to high (the window's − and + step through them)
 const range = (lo: number, hi: number, by: number, word: (n: number) => string) => Array.from({ length: Math.floor((hi - lo) / by) + 1 }, (_, i) => word(lo + i * by));
 const CAPS = [0, 1, 2, 4, 8, 16, 32];
-const FIELDS = ["start_memory", "start_load", "start_disk", "low_priority", "worker_memory"];
-const MACHINE_DEFAULTS: Record<string, unknown> = { ...HOLD, low_priority: true, worker_memory: 0 };
+const FIELDS = ["start_memory", "start_load", "start_disk", "low_priority", "worker_memory", "overflow_to", "overflow_after"];
+// seconds a task waits for its machine before another may take it (machine.overflow_after), stepped through in words
+const AFTER = [0, 30, 60, 120, 300, 600, 1800, 3600];
+const afterWord = (v: any) => { const n = Number(v) || 0; return n && n % 60 === 0 ? `${n / 60} min` : `${n} s`; };
+const toWord = (v: any) => (Array.isArray(v) ? v.join(", ") : "");
+const MACHINE_DEFAULTS: Record<string, unknown> = { ...HOLD, low_priority: true, worker_memory: 0, overflow_to: [], overflow_after: 120 };
 const ON = (v: unknown) => (v ? "on" : "off");
 
 // the window's push to other machines (mods/shepherdr-settings): each gets Everywhere, its machine's and its spaces'
@@ -308,6 +312,9 @@ export class Settings {
       const at = rows.findIndex((r) => r.key === "automations.enabled");
       rows.splice(at, 0, { label: BASE.title, key: "tasks.base", value: String(p.value ?? "").trim(), text: true, hint: BASE.about,
         placeholder: BASE.empty(this.branches[s.id] ?? ""), ...this.follows(s, p, (v) => v || BASE.follows, "tasks", "base") });
+      // Overflow, a repo's only: what Everywhere has for it never counts (shepherdr_task/settings.py overflow_on)
+      const o = this.pick(scope, "tasks", "overflow");
+      rows.splice(at, 0, { label: OVERFLOW.title, key: "tasks.overflow", value: ON(o.own && o.value === true), options: ["on", "off"], hint: OVERFLOW.about });
     }
     // Branch names (#570): Everywhere's or a space's own pattern for new task branches; empty: task/{n}-{slug}
     {
@@ -358,6 +365,10 @@ export class Settings {
     const gb = (v: any) => (Number(v) ? `${Number(v)} GB` : "Off");
     rows.push({ label: MACHINES.cap.title, key: `machine.worker_memory${at}`, value: gb(val("worker_memory")), steps: CAPS.map(gb),
       hint: MACHINES.cap.about, group, ...hidden, ...from("worker_memory", gb) });
+    rows.push({ label: MACHINES.overflowTo.title, key: `machine.overflow_to${at}`, value: toWord(val("overflow_to")), text: true,
+      hint: MACHINES.overflowTo.about, placeholder: MACHINES.overflowTo.example, group, ...hidden, ...from("overflow_to", (v) => toWord(v) || MACHINES.overflowTo.none) });
+    rows.push({ label: MACHINES.overflowAfter.title, key: `machine.overflow_after${at}`, value: afterWord(val("overflow_after")), steps: AFTER.map(afterWord),
+      hint: MACHINES.overflowAfter.about, group, ...hidden, ...from("overflow_after", afterWord) });
     if (m && !ownLimits) rows.push({ label: MACHINES.own.title, key: "", value: "", hint: MACHINES.own.about, reveals: `limits@${m}`, group } as SettingRow);
     // what a machine set for all its spaces before (the old machine scope): it still applies there, until Reset
     const old = m ? Object.entries(layer).filter(([k]) => !["machine", "home"].includes(k))
@@ -467,7 +478,15 @@ export class Settings {
         else if (l) v = /^off$/i.test(word) || word === "" ? null : Math.max(l.min, Math.min(l.max, Number.parseFloat(word))) / l.scale;
         else if (field === "low_priority") v = word === "on";
         else if (field === "worker_memory") { const n = word === "Off" ? 0 : parseInt(word, 10); v = CAPS.includes(n) ? n : NaN; }
-        else throw new Error("That setting can't be changed here.");
+        else if (field === "overflow_after") v = AFTER.find((n) => afterWord(n) === word) ?? NaN;
+        else if (field === "overflow_to") {
+          const names = [...new Set(word.split(",").map((x) => x.trim()).filter(Boolean))];
+          if (names.some((n) => !/^[\w.-]+$/.test(n))) throw new Error(MACHINES.overflowTo.bad);
+          // another machine's own links may have names this one doesn't know
+          const typo = machine === null || machine === LOCAL ? names.find((n) => !this.machineNames.includes(n)) : undefined;
+          if (typo) throw new Error(MACHINES.overflowTo.unknown(typo));
+          v = names;
+        } else throw new Error("That setting can't be changed here.");
         if (typeof v === "number" && !Number.isFinite(v)) throw new Error("Not one of its choices.");
         const m = { ...(layer.machine ?? {}) };
         if (v === undefined) delete m[field]; else m[field] = v;
@@ -484,6 +503,10 @@ export class Settings {
       // a space's own (the service checked the branch is there first); empty: back to the folder's branch
       if (!space) throw new Error("A base branch is set per space.");
       put("tasks", "base", word?.trim() ? word.trim() : null);
+    } else if (key === "tasks.overflow") {
+      if (!space) throw new Error("Overflow is set per repo.");
+      if (word !== null && word !== "on" && word !== "off") throw new Error("Not one of its choices.");
+      put("tasks", "overflow", word === null ? null : word === "on");
     } else if (key === "tasks.claude_flags" || key === "tasks.codex_flags" || key === "tasks.agy_flags" || key === "tasks.opencode_flags") {
       // shepherdr-task's own list (service/main.ts asked `shepherdr-task flags` first); null: back to the level above
       let v: unknown = null;

@@ -189,7 +189,7 @@ def schedule(s, t, at, plan=None):
     t["state"], t["scheduled_for"] = "scheduled", at
     if plan is not None:
         t["queue"] = plan
-    for k in ("queued_at", "held"):
+    for k in ("queued_at", "held", "held_at"):
         t.pop(k, None)
     s.dirty = True
 
@@ -199,7 +199,7 @@ def unschedule(t):
     if t["state"] != "scheduled":
         return
     t["state"] = "todo"
-    for k in ("scheduled_for", "queue", "queued_at", "held"):
+    for k in ("scheduled_for", "queue", "queued_at", "held", "held_at"):
         t.pop(k, None)
 
 
@@ -463,7 +463,7 @@ def begin(s, t, argv, space, parent=None):
     t["state"], t["started"] = "running", now()
     # Its brief teaches `reviewed`: ready waits for a review of its final commit (review_refusal).
     t["review_gate"] = True
-    for k in ("queue", "queued_at", "attention", "held", "scheduled_for"):
+    for k in ("queue", "queued_at", "attention", "held", "held_at", "scheduled_for"):
         t.pop(k, None)
     if t.get("mode") == "worktree" and not t.get("worktree") and not worktrees_on(s, space):
         t["mode"] = "here"
@@ -1399,7 +1399,7 @@ def cmd_state(args, state):
         t[{"done": "done_at", "running": "reopened_at", "todo": "reopened_at"}[state]] = now()
         if state != "done":
             unarchive(s, t)
-        for k in ("merge_requested", "attention", "queue", "queued_at", "progress", "retry", "scheduled_for", "held", "auto_merge",
+        for k in ("merge_requested", "attention", "queue", "queued_at", "progress", "retry", "scheduled_for", "held", "held_at", "auto_merge",
                   "merge_failed", "merge_failed_at") if state != "running" else ("attention", "scheduled_for"):
             t.pop(k, None)
         if state != "running":

@@ -11989,3 +11989,204 @@ class StackedTasks(unittest.TestCase):
         self.assertIn("git rebase --onto origin/main", str(e.exception))
         self.assertEqual(b["base"], "main")
         self.assertEqual(b["state"], "running")
+
+
+class OverflowPick(unittest.TestCase):
+    """Which other machine a held task could start on (overflow.pick). The other machine is a folder of its own with a real
+    git repo; a fake hc runs the real look there, so nothing leaves this machine and no real home is read."""
+
+    def setUp(self):
+        import shutil
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import shepherdr_task.base as base
+        import shepherdr_task.overflow as overflow
+        import shepherdr_task.settings as settings
+        self.mock, self.overflow, self.settings = mock, overflow, settings
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.origin, self.repo, self.there = (os.path.join(self.tmp, *p) for p in (("origin.git",), ("here", "shop"), ("desktop", "work", "shop")))
+        self.git(self.tmp, "init", "-q", "--bare", "-b", "main", self.origin)
+        self.git(self.tmp, "clone", "-q", self.origin, self.repo)
+        self.commit("one")
+        self.git(self.repo, "push", "-q", "origin", "HEAD:main")
+        self.git(self.tmp, "clone", "-q", self.origin, self.there)
+        self.program(os.path.join(self.tmp, "desktop", ".local", "bin", "claude"), 'touch "$HOME/agent-ran"\n')
+        # hc: the links it is given, and exec --on <machine> --stdin --timeout N -- python3 ... run in that machine's home
+        self.links = os.path.join(self.tmp, "links.json")
+        self.program(os.path.join(self.tmp, "bin", "hc"),
+                     'echo "$1 $3" >> "%s/calls"\n[ "$1" = machine ] && exec cat "%s"\nhome="%s/$3"; shift 7\n'
+                     'exec env HOME="$home" SHELL=/bin/sh PATH=/usr/bin:/bin "$@"\n' % (self.tmp, self.links, self.tmp))
+        self.link("connected")
+        for p in (mock.patch.object(settings, "SETTINGS", os.path.join(self.tmp, "settings.json")),
+                  mock.patch.object(base, "not_real", lambda: None),
+                  mock.patch.dict(os.environ, {"PATH": os.path.join(self.tmp, "bin") + os.pathsep + os.environ["PATH"]})):
+            p.start()
+            self.addCleanup(p.stop)
+        self.key = "desktop:" + self.there
+        # both machines share this disk: "the same path there" would find this machine's own repo
+        listed = overflow.folders_there
+        p = mock.patch.object(overflow, "folders_there", lambda folder, machine: [f for f in listed(folder, machine) if f != self.repo])
+        p.start()
+        self.addCleanup(p.stop)
+        # no limits there: this test machine's own load decides nothing
+        self.free = {"start_memory": None, "start_load": None, "start_disk": None}
+        self.conf = {"everywhere": {"machine": {"overflow_to": ["desktop"]}}, "machines": {"desktop": {"machine": self.free}},
+                     "repos": {self.repo: {"tasks": {"overflow": True}}, self.key: {}}}
+        self.at = 10 ** 12
+        self.task = {"id": "1", "title": "Fix login", "state": "queued", "mode": "worktree", "held": "memory is 92% full",
+                     "held_at": self.at - 121 * 1000}
+        self.store = types.SimpleNamespace(loc={"folder": self.repo, "kind": "repo"}, data={"tasks": [self.task], "automations": []})
+
+    def git(self, cwd, *args):
+        return subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.test", *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, words):
+        self.git(self.repo, "commit", "-q", "--allow-empty", "-m", words)
+        return self.git(self.repo, "rev-parse", "HEAD")
+
+    def program(self, path, body):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + body)
+        os.chmod(path, 0o755)
+
+    def link(self, state, *names):
+        with open(self.links, "w") as f:
+            json.dump({"machines": [{"name": n, "state": state} for n in names or ("desktop",)]}, f)
+
+    def pick(self):
+        with open(self.settings.SETTINGS, "w") as f:
+            json.dump(self.conf, f)
+        return self.overflow.pick(self.store, self.task, self.at)
+
+    def codes(self):
+        got = self.pick()
+        self.assertIsInstance(got, list, got)
+        self.assertTrue(all(r["why"] for r in got))
+        return [(r["machine"], r["code"]) for r in got]
+
+    def asked(self):
+        """Whether hc was called at all."""
+        return os.path.exists(os.path.join(self.tmp, "calls"))
+
+    def test_an_eligible_machine_is_picked_and_its_agent_never_run(self):
+        self.assertEqual(self.pick(), ("desktop", self.there))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "desktop", "agent-ran")))
+
+    def test_only_a_repo_that_opted_in_itself(self):
+        self.conf["everywhere"]["tasks"] = {"overflow": True}
+        for own in ({}, {"tasks": {"overflow": False}}):
+            self.conf["repos"][self.repo] = own
+            self.assertEqual(self.codes(), [(None, "off")])
+        self.assertFalse(self.asked())
+
+    def test_a_moved_task_never_moves_again(self):
+        self.task[self.overflow.MOVED] = {"from": "laptop"}
+        self.assertEqual(self.codes(), [(None, "moved")])
+        self.assertFalse(self.asked())
+
+    def test_a_plan_limit_never_moves_a_task(self):
+        self.task.update(stopped_by="limit", stopped_why="Out of allowance")
+        self.assertEqual(self.codes(), [(None, "plan-limit")])
+        self.task.pop("stopped_by")
+        self.task["automation"] = "a1"
+        self.store.data["automations"] = [{"id": "a1", "paused": True, "last_error": {"kind": "provider"}}]
+        self.assertEqual(self.codes(), [(None, "plan-limit")])
+        self.assertFalse(self.asked())
+        self.store.data["automations"] = [{"id": "a1"}]
+        self.assertEqual(self.pick(), ("desktop", self.there))
+
+    def test_only_a_waiting_task_held_long_enough(self):
+        for change, code in (({"state": "running"}, "not-queued"), ({"agents": [{"address": "t1"}]}, "started"), ({"worktree": "/w"}, "started"),
+                             ({"mode": "here"}, "in-folder"), ({"held": None}, "not-held"), ({"held_at": self.at - 119 * 1000}, "too-soon"),
+                             ({"held_at": None}, "too-soon")):
+            with self.subTest(change), self.mock.patch.dict(self.task, change):
+                self.assertEqual(self.codes(), [(None, code)])
+        self.conf["everywhere"]["machine"]["overflow_after"] = 300
+        self.assertEqual(self.codes(), [(None, "too-soon")])
+        self.assertFalse(self.asked())
+
+    def test_no_machine_set(self):
+        self.conf["everywhere"]["machine"] = {}
+        self.assertEqual(self.codes(), [(None, "no-machines")])
+
+    def test_offline_or_unknown_then_the_next_in_order(self):
+        self.link("unreachable")
+        self.conf["everywhere"]["machine"]["overflow_to"] = ["gone", "desktop"]
+        self.assertEqual(self.codes(), [("gone", "not-linked"), ("desktop", "unreachable")])
+        self.link("connected")
+        self.assertEqual(self.pick(), ("desktop", self.there))
+
+    def test_a_machine_that_drops_mid_look(self):
+        self.program(os.path.join(self.tmp, "bin", "hc"), '[ "$1" = machine ] && exec cat "%s"\necho \'{"error":{"kind":"unavailable"}}\' >&2; exit 1\n' % self.links)
+        self.assertEqual(self.codes(), [("desktop", "unreachable")])
+
+    def test_a_busy_machine(self):
+        self.conf["machines"]["desktop"]["machine"] = {**self.free, "start_memory": 0}
+        self.assertEqual(self.codes(), [("desktop", "busy")])
+
+    def test_the_repo_is_missing_or_another_one(self):
+        os.rename(self.there, self.there + "-old")
+        self.assertEqual(self.codes(), [("desktop", "no-repo")])
+        self.git(self.tmp, "init", "-q", self.there)
+        self.assertEqual(self.codes(), [("desktop", "no-repo")])
+
+    def test_a_folder_turned_off_there(self):
+        self.conf["repos"][self.key] = {"tasks": {"overflow": False}}
+        self.assertEqual(self.codes(), [("desktop", "no-repo")])
+
+    def test_the_same_path_there_without_a_key(self):
+        self.conf["repos"].pop(self.key)
+        self.assertEqual(self.codes(), [("desktop", "no-repo")])
+        with self.mock.patch.dict(os.environ, {"HOME": os.path.join(self.tmp, "here")}):
+            os.renames(self.there, os.path.join(self.tmp, "desktop", "shop"))
+            self.assertEqual(self.pick(), ("desktop", os.path.join(self.tmp, "desktop", "shop")))
+
+    def test_a_newer_commit_is_fetched_and_no_branch_there_moves(self):
+        new = self.commit("two")
+        self.assertEqual(self.codes(), [("desktop", "no-commit")])  # not pushed: nobody there could get it
+        self.git(self.repo, "push", "-q", "origin", "HEAD:main")
+        before = self.git(self.there, "for-each-ref")
+        self.assertEqual(self.pick(), ("desktop", self.there))
+        self.assertEqual(self.git(self.there, "cat-file", "-t", new), "commit")
+        self.assertEqual(self.git(self.there, "for-each-ref"), before)
+
+    def test_the_settings_folder_wins_over_the_same_path(self):
+        """Even when only the same path has the commit already: the settings' one fetches it."""
+        self.commit("two")
+        self.git(self.repo, "push", "-q", "origin", "HEAD:main")
+        with self.mock.patch.object(self.overflow, "folders_there", lambda folder, machine: [self.there, self.repo]):
+            self.assertEqual(self.pick(), ("desktop", self.there))
+
+    def test_the_agent_isnt_there(self):
+        self.task["queue"] = {"argv": ["no-such-agent"]}
+        self.assertEqual(self.codes(), [(None, "no-agent")])
+        with self.mock.patch.dict(self.overflow.CLI_NAMES, {"no-such-agent": "Nobody"}):
+            self.assertEqual(self.codes(), [("desktop", "no-agent")])
+
+    def test_one_remote_however_it_is_written(self):
+        same = {self.overflow.remote_id(u) for u in ("git@github.com:me/shop.git", "https://github.com/me/shop", "https://me:key@GitHub.com/me/shop.git/",
+                                                     "ssh://git@github.com:22/me/shop.git")}
+        self.assertEqual(same, {"github.com/me/shop"})
+
+
+class HeldSince(unittest.TestCase):
+    """held_at: since when a machine holds a queued task, which overflow waits on. Another reason doesn't restart it."""
+    setUp, run_cmd, add, tick_at, task = Scheduled.setUp, Scheduled.run_cmd, Scheduled.add, Scheduled.tick_at, Scheduled.task
+
+    def test_from_the_first_hold_until_it_is_let_go(self):
+        from unittest import mock
+        import shepherdr_task.queues as queues
+        now = int(time.time() * 1000)
+        with mock.patch.object(queues, "machine_hold", lambda: "memory is 92% full"), \
+                mock.patch.object(self.commands, "queue_reason", lambda s, t: "memory is 92% full"):
+            ref = self.add("Later", here=True)["ref"]
+            self.run_cmd(self.commands.cmd_start, id=ref)
+        for at, why in ((now, "memory is 92% full"), (now + 60000, "memory is 95% full")):
+            with mock.patch.object(self.tick, "machine_hold", lambda: why):
+                self.assertEqual(self.tick_at(at), [])
+            self.assertEqual((self.task(ref)["held"], self.task(ref)["held_at"]), (why, now))
+        self.assertEqual(self.tick_at(now + 120000), [ref])
+        self.assertNotIn("held_at", self.task(ref))

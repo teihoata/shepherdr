@@ -33,7 +33,7 @@ OLD_INSTRUCTIONS = os.path.join(HOME, ".herdr", "instructions")
 ASSISTANT_TEMPLATES = ("assistant", "coordinator")  # "coordinator": Assistants started before the rename
 DEFAULTS = {"tasks": {"merge": "ask", "review_rounds": 0, "must_fix": "major", "worktrees": True,
                       "start_notes": "", "finish_notes": "", "archive_after": 7, "proof": True, "base": "", "branch": "",
-                      "worktree_root": "", "setup": "", "accept_command": "", "claude_flags": [], "codex_flags": [], "agy_flags": [], "opencode_flags": []},
+                      "worktree_root": "", "overflow": False, "setup": "", "accept_command": "", "claude_flags": [], "codex_flags": [], "agy_flags": [], "opencode_flags": []},
             "automations": {"enabled": True}, "worker": {}, "reviewer": {}, "coordinator": {},
             "agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr"}}
 LEVELS = ["blocker", "major", "minor"]
@@ -1078,6 +1078,27 @@ def machine_option(name, default=None, machine=None):
         if name in layer:
             out = layer[name]
     return out
+
+
+OVERFLOW_AFTER = 120  # seconds
+
+
+def overflow_to():
+    """The linked machines a task may start on while this one is too busy (machine.overflow_to), in order."""
+    v = machine_option("overflow_to")
+    return list(dict.fromkeys(x.strip() for x in v if isinstance(x, str) and x.strip())) if isinstance(v, list) else []
+
+
+def overflow_after():
+    """How long this machine must have held a queued task first (machine.overflow_after), in seconds."""
+    v = machine_option("overflow_after")
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else OVERFLOW_AFTER
+
+
+def overflow_on(folder):
+    """Whether the repo's own settings let its tasks overflow (tasks.overflow). Everywhere's value never counts: each
+    repo opts in by itself."""
+    return (repo_own(read_settings(), folder).get("tasks") or {}).get("overflow") is True
 
 
 def machine_name():

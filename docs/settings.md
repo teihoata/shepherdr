@@ -51,6 +51,42 @@ there in `~/.config/shepherdr/old-instructions.md`, to move into an `AGENTS.md` 
 
 The picker in a message box changes that one chat or task. What new chats and tasks start with is set in Agents.
 
+## Overflow
+
+These have no row in the window yet: set them in the settings file. They say which other machine could take a new task while this one is too busy to start it.
+**For now they only decide:** `shepherdr_task/overflow.py` picks a machine, but nothing moves a task yet.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `machine.overflow_to` | `[]` | Linked machines to consider, first choice first, such as `["desktop"]` |
+| `machine.overflow_after` | `120` | Seconds this machine must have held the task first |
+| `tasks.overflow` | `false` | Lets a repo's tasks overflow. Only the repo's own value counts, never `everywhere`'s |
+
+```json
+{
+  "everywhere": { "machine": { "overflow_to": ["desktop"], "overflow_after": 120 } },
+  "repos": {
+    "/home/me/dev/shop": { "tasks": { "overflow": true } },
+    "desktop:/home/me/work/shop": {}
+  }
+}
+```
+
+A repo in another folder there is found by its `"<machine>:<folder>"` key in `repos`; without one, the same path as
+here is tried. It counts as the same repo when it has the task's base commit, or has the same git remote and can fetch
+that commit. `"overflow": false` on such a key keeps tasks out of that folder.
+
+When several folders fit, the ones named in `repos` come first.
+
+A machine is picked only when it is linked and reachable, under its own start limits, has the repo and commit, and has
+the task's agent installed. Shepherdr doesn't check whether the agent is signed in there.
+
+A task stays where it is once it has started, when it works in the folder itself, when it was moved once before, and
+always when a plan or quota limit stopped it: overflow is for a busy machine, never a way around a limit.
+
+The serving machine's settings file has every machine's keys. Another machine only gets its own, so from there the same
+path is tried, and the other machine's limits are the ones set for all machines.
+
 ## Service tiers
 
 Open **Speed** next to **Effort** in a chat or task, when starting a task, in a schedule's Edit form, or in the
@@ -130,6 +166,7 @@ edits the file, or edit it yourself.
 | `tasks.accept_command` | A shell command run in the repo once a task is Done |
 | `automations.enabled` | Off: schedules don't run |
 | `machine.start_memory`, `machine.start_load`, `machine.start_disk` | A machine's limits before new tasks start there |
+| `machine.overflow_to`, `machine.overflow_after`, `tasks.overflow` | Where a machine's waiting tasks may start instead, see [Overflow](#overflow) |
 | `machine.low_priority`, `machine.worker_memory` | How task agents run on a machine |
 | `machine.home` | A machine's own Assistant, in its home folder: on for the serving machine, off for others unless set |
 

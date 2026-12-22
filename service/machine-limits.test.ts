@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -37,4 +37,30 @@ test("the meters' limits follow a change at once", () => {
   s.set("machine.start_memory@vm", "60%");
   m.rehold();
   expect(m.stats.get("vm").hold.start_memory).toBe(60);
+});
+
+test("overflow: a machine's list and wait, and a repo's own switch", () => {
+  const s = new Settings();
+  s.start();
+  expect(row(s, "machine.overflow_to")).toMatchObject({ value: "", text: true });
+  expect(row(s, "machine.overflow_after")).toMatchObject({ value: "2 min" });
+  s.set("machine.overflow_to", " vm, vm ");
+  s.set("machine.overflow_after@local", "30 s");
+  expect(row(s, "machine.overflow_to@local")).toMatchObject({ value: "vm", from: "all machines" });
+  expect(row(s, "machine.overflow_after@local")).toMatchObject({ value: "30 s", inherits: { value: "2 min" } });
+  const saved = () => JSON.parse(readFileSync(file, "utf8"));
+  expect(saved().everywhere.machine.overflow_to).toEqual(["vm"]);
+  expect(saved().machines.local.machine.overflow_after).toBe(30);
+  expect(() => s.set("machine.overflow_to", "vn")).toThrow("vn");
+  expect(() => s.set("machine.overflow_after", "soon")).toThrow();
+  s.set("machine.overflow_to", null);
+  expect(row(s, "machine.overflow_to").value).toBe("");
+
+  const scope = { id: "sp1", name: "shop", machine: null, folder: "/dev/shop", repo: "/dev/shop" };
+  const sw = () => s.sections(null, [scope], ["vm"], "box").find((x: any) => x.name === "Tasks" && x.level === "sp1")!.rows.find((r: any) => r.key === "tasks.overflow")!;
+  expect(sw().value).toBe("off");
+  s.set("tasks.overflow", "on", "sp1", scope);
+  expect(sw().value).toBe("on");
+  expect(saved().repos["/dev/shop"].tasks.overflow).toBe(true);
+  expect(() => s.set("tasks.overflow", "on")).toThrow();
 });
