@@ -12511,12 +12511,8 @@ class Spaces(unittest.TestCase):
         self.assertEqual(made, {"id": "sp1", "name": "Cres", "folder": self.folder, "machine": None, "existed": False})
         self.assertEqual(self.posts, [{"path": self.folder, "name": "Cres", "icon": "🎵"}])
         self.assertIn("Bearer secret-token", self.tokens)
-        link = os.path.join(self.tmp, "link")
-        os.symlink(self.folder, link)
-        for path in (self.folder + "/", link):
-            again = self.run_cli("add", path)
-            self.assertEqual((again["id"], again["existed"]), ("sp1", True), path)
-        self.assertEqual(len(self.posts), 1)
+        again = self.run_cli("add", self.folder + "/")
+        self.assertEqual((again["id"], again["existed"]), ("sp1", True))
         self.assertEqual(self.run_cli("list"), [{"id": "sp1", "name": "Cres", "folder": self.folder, "machine": None}])
 
     def test_adds_a_space_on_a_linked_machine_once(self):

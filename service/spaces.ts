@@ -47,6 +47,17 @@ if [ -d "$p" ]; then top=$(git -C "$p" rev-parse --show-toplevel 2>/dev/null); p
   for d in "$p"/*/; do [ -d "$d" ] || continue; n=\${d%/}; n=\${n##*/}; [ -e "$d/.git" ] && r=1 || r=0; printf '%s\\t%s\\n' "$n" "$r"; done | head -300
 else printf '%s\\t0\\t\\n' "$p"; fi`;
 
+// each folder as it really is (symlinks, .., // followed), one line each, empty when it isn't a folder
+const REAL = `for p; do case "$p" in "~"|"~/"*) p="$HOME\${p#?}";; esac; (cd -P -- "$p" 2>/dev/null && pwd -P) || echo; done`;
+
+/** The space among these (one machine's) whose folder is the folder at abs by another spelling, else null. */
+async function sameOnDisk(hub: Hub, spaces: any[], abs: string, machine: string | null) {
+  if (!spaces.length) return null;
+  const r = await exec(hub, ["sh", "-c", REAL, "x", abs, ...spaces.map((x) => String(x.folder))], machine).catch(() => null);
+  const [want, ...reals] = r?.code === 0 ? r.stdout.split("\n") : [];
+  return want ? spaces[reals.indexOf(want)] ?? null : null;
+}
+
 export async function folders(hub: Hub, machine: string | null, path: string, home: string) {
   const r = await exec(hub, ["sh", "-c", LIST, "list", path || "~"], machine);
   const [head, ...rows] = r.stdout.split("\n").filter(Boolean);
@@ -133,7 +144,9 @@ export async function newSpace(hub: Hub, opts: { machine: string | null; path: s
   const had = (Array.isArray(opts.store.value("spaces")) ? opts.store.value("spaces") : []) as any[];
   const atHome = !!home && SP.sameFolder(abs, home, home);
   const tilde = atHome && !machine && !!opts.others;
-  const there = atHome && !machine ? (tilde ? SP.tildeOf(had, home) : SP.everythingOf(had, home)) : had.find((x) => x && (x.machine ?? null) === machine && SP.sameFolder(x.folder, abs, home));
+  const here = had.filter((x) => x && x.folder && (x.machine ?? null) === machine);
+  const there = atHome && !machine ? (tilde ? SP.tildeOf(had, home) : SP.everythingOf(had, home))
+    : here.find((x) => SP.sameFolder(x.folder, abs, home)) ?? await sameOnDisk(hub, here, abs, machine);
   if (there) return { place: ownId(there), existed: true as const, home: atHome, ...(tilde ? { tilde: true } : {}), name: String(there.name ?? "") };
   const git = (args: string[]) => exec(hub, ["git", "-C", abs, ...args], machine);
   if ((await exec(hub, ["test", "-d", abs], machine)).code !== 0) {

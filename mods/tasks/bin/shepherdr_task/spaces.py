@@ -118,12 +118,6 @@ def cmd_spaces_add(args):
         folder = _there_folder(service, args.on, args.path)
     else:
         folder = _local_folder(args.path)
-        # the same folder by another route (a symlink) is the same folder; home is the service's to choose
-        real = os.path.realpath(folder)
-        if real != os.path.realpath(os.path.expanduser("~")):
-            for s in rows(service.spaces()):
-                if not s["machine"] and s["folder"] and os.path.realpath(os.path.expanduser(s["folder"])) == real:
-                    return _say(args, s, True)
     body = {"path": folder, "machine": args.on, "name": args.name, "icon": args.icon}
     try:
         made = service.call("/api/spaces", {k: v for k, v in body.items() if v})
