@@ -49,17 +49,17 @@ for f in d["folders"]:
     f = os.path.realpath(os.path.expanduser(f))
     if f not in tops and os.path.isdir(f) and git(f, "rev-parse", "--show-toplevel") == f:
         tops.append(f)
-folder, commit = next((f for f in tops if has(f)), None), True
-if not folder:
-    commit = False
-    for f in tops:
+folder, commit = None, False
+for f in tops:
+    if not has(f):
         name = next((r for r in (git(f, "remote") or "").split() if d["remote"] and remote_id(git(f, "remote", "get-url", r)) == d["remote"]), None)
-        if name:
-            folder = folder or f
-            git(f, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", name, d["commit"])
-            if has(f):
-                folder, commit = f, True
-                break
+        if not name:
+            continue  # another repo
+        folder = folder or f
+        git(f, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", name, d["commit"])
+    if has(f):
+        folder, commit = f, True
+        break
 def cli(name):
     if m["which"](name):
         return True

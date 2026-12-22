@@ -12153,6 +12153,13 @@ class OverflowPick(unittest.TestCase):
         self.assertEqual(self.git(self.there, "cat-file", "-t", new), "commit")
         self.assertEqual(self.git(self.there, "for-each-ref"), before)
 
+    def test_the_settings_folder_wins_over_the_same_path(self):
+        """Even when only the same path has the commit already: the settings' one fetches it."""
+        self.commit("two")
+        self.git(self.repo, "push", "-q", "origin", "HEAD:main")
+        with self.mock.patch.object(self.overflow, "folders_there", lambda folder, machine: [self.there, self.repo]):
+            self.assertEqual(self.pick(), ("desktop", self.there))
+
     def test_the_agent_isnt_there(self):
         self.task["queue"] = {"argv": ["no-such-agent"]}
         self.assertEqual(self.codes(), [(None, "no-agent")])

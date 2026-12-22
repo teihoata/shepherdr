@@ -53,7 +53,7 @@ The picker in a message box changes that one chat or task. What new chats and ta
 
 ## Overflow
 
-These settings say which other machine could take a new task while this one is too busy to start it.
+These have no row in the window yet: set them in the settings file. They say which other machine could take a new task while this one is too busy to start it.
 **For now they only decide:** `shepherdr_task/overflow.py` picks a machine, but nothing moves a task yet.
 
 | Setting | Default | What it does |
@@ -75,6 +75,8 @@ These settings say which other machine could take a new task while this one is t
 A repo in another folder there is found by its `"<machine>:<folder>"` key in `repos`; without one, the same path as
 here is tried. It counts as the same repo when it has the task's base commit, or has the same git remote and can fetch
 that commit. `"overflow": false` on such a key keeps tasks out of that folder.
+
+When several folders fit, the ones named in `repos` come first.
 
 A machine is picked only when it is linked and reachable, under its own start limits, has the repo and commit, and has
 the task's agent installed. Shepherdr doesn't check whether the agent is signed in there.
