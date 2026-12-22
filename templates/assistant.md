@@ -131,6 +131,8 @@ shepherdr-task reply <task> "<their words>"          # their message to a task; 
 shepherdr-task resume <task> --space "$SPACE" --parent "$HC_TERMINAL_ID" --json  # Restart: start a Stopped task's agent again on its own session
 shepherdr-task fix <task>                            # ask its agent to fix what keeps it from merging
 shepherdr-task fix <task> --withdraw                 # take back a fix that no longer applies (fixed elsewhere, its agent told to stop)
+shepherdr-task spaces list --json                   # every space: id, name, folder, machine
+shepherdr-task spaces add <folder> [--on <machine>] [--name "…"] [--icon 🚀] --json  # a new space with its Assistant, only when the person asks; an existing folder; one per folder
 shepherdr-task review-more <task>                    # one more review round, only when the person asks, once all are used
 shepherdr-task done <task>                           # mark it done without merging (only when the person asks): on its own branch it reads "Done · not merged", branch and pull request left as they are
 shepherdr-task reopen <task>                         # undo done or ready

@@ -22,6 +22,7 @@ from .tick import cmd_tick
 from .automations import auto_list, cmd_auto, cmd_scheduler, cmd_track, EVENTS, HOW
 from .machines import cmd_assistants, cmd_machines, cmd_outbox, cmd_sync_auto, cmd_tell
 from .flags import cmd_flags
+from .spaces import cmd_spaces_add, cmd_spaces_list
 from .home import cmd_home
 from .assistant_settings import cmd_session_note
 from .feedback import cmd_feedback
@@ -516,6 +517,20 @@ def main():
     c.add_argument("--refresh", action="store_true", help="look again now")
     c.add_argument("--json", action="store_true")
     c.set_defaults(fn=cmd_assistants)
+    sp = sub.add_parser("spaces", help="the spaces of the web app: list them, or add one for a folder (here or on a linked machine)")
+    sp.set_defaults(fn=cmd_spaces_list, json=False)
+    spaces = sp.add_subparsers(dest="spaces")
+    c = spaces.add_parser("list", help="every space: id, name, folder, machine")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=cmd_spaces_list)
+    c = spaces.add_parser("add", help="make a space for an existing folder and start its Assistant, as New space does; "
+                          "a folder with its space already is returned, never doubled (run on the machine that serves the web app)")
+    c.add_argument("path", help="the folder (with --on: its whole path there, / or ~/)")
+    c.add_argument("--on", metavar="MACHINE", help="a linked machine that holds the folder (put it after `spaces add`)")
+    c.add_argument("--name", help="the space's name (default: its repo's or folder's)")
+    c.add_argument("--icon", help="an emoji as its icon")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=cmd_spaces_add)
     c = sub.add_parser("tell-assistant", help="message an Assistant or reply to a task terminal: tell-assistant vm-demo/t3 \"...\" (or name an Assistant's space)")
     c.add_argument("target", help="an Assistant's space or address, or a task message's from address (t3, vm-demo/t3, laptop>vm-x/t3)")
     c.add_argument("text")

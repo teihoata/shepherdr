@@ -1,5 +1,5 @@
 import { expect, test, beforeAll, afterAll } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { symlinkSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -157,4 +157,20 @@ test("with other machines, New space at ~ here opens this computer's own ~ space
   // and found the next time, not a third
   expect(await SP.newSpace(hub, { machine: null, path: "~", others: true, store: s })).toMatchObject({ place: again.place, existed: true, tilde: true });
   expect(s.d.spaces.length).toBe(2);
+});
+
+// one space per folder however it is spelled (symlink, .., //), here and on a linked machine
+test("another spelling of a space's folder opens that space", async () => {
+  const shop = join(VMB, "shop"), link = join(VMB, "shop-link");
+  mkdirSync(shop);
+  symlinkSync(shop, link);
+  for (const machine of ["vmb", null]) {
+    const values: Record<string, any> = { spaces: [{ id: "sp1", name: "shop", folder: link, machine }] };
+    const store = { value: (k: string) => values[k], set: async (k: string, v: unknown) => void (values[k] = v) };
+    for (const path of [shop, `${VMB}/crescendo/../shop`, `${VMB}//shop`]) {
+      const made: any = await SP.newSpace(hub, { machine, path, store });
+      expect([made.place, made.existed]).toEqual([machine ? "vmb/sp1" : "sp1", true]);
+    }
+    expect(values.spaces.length).toBe(1);
+  }
 });

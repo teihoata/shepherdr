@@ -32,6 +32,8 @@ from .browsers import browser_env, browser_line, browser_path, desktop_path
 # How long Codex waits on the permission hook: as the chat's card waits (ask-hook.sh).
 ASK_TIMEOUT = 1800
 OWN = ["ready", "reviewed", "status", "alert", "feedback", "show", "list", "where", "tell-assistant"]
+# Two words, only reading: `spaces add` makes a space and starts its Assistant, so it asks.
+OWN_READS = ["spaces list"]
 # shepherdr-secret's agent commands (~/.config/herdr-app/bin/shepherdr-secret): asking for a secret and
 # using one by name never ask either, as Shepherdr's secret commands. Written by its full path or
 # its bare name. Reviewers get none (launch() skips own_argv for them; shepherdr-secret refuses them).
@@ -62,7 +64,7 @@ def own_rules(path):
     """Claude's allow rules for this exact path; a path a rule can't state literally gets none."""
     if not re.fullmatch(r"[\w@%+=:,./-]+", path):
         return []
-    rules = [f"Bash({path} {verb}:*)" for verb in OWN]
+    rules = [f"Bash({path} {verb}:*)" for verb in OWN + OWN_READS]
     sp = secret_path()
     for p in [sp, "shepherdr-secret"] if sp and re.fullmatch(r"[\w@%+=:,./-]+", sp) else []:
         rules += [f"Bash({p} {verb}:*)" for verb in SECRET]
@@ -213,7 +215,7 @@ def own_command(path, text, sandboxed=False):
     if words:
         # #1098: a tool written by its full path (or the bare name of the one on PATH) is the same tool
         words[0] = tool_name(words[0], path)
-    if len(words) >= 2 and words[0] == "@shepherdr-task" and words[1] in OWN:
+    if len(words) >= 2 and words[0] == "@shepherdr-task" and (words[1] in OWN or " ".join(words[1:3]) in OWN_READS):
         return True
     if len(words) >= 2 and words[0] == "@shepherdr-browser" and browser_path():
         return True

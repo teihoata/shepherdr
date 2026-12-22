@@ -49,6 +49,12 @@ An artifact's page runs in a frame that cannot reach the app.
 - Test asks ElevenLabs for one voice agent with the key (free). A key needs access to ElevenLabs Agents (Talk) and
   Speech to Text (dictation). The voice itself is fixed; there is no voice to choose.
 
+## Spaces from the command line
+
+`shepherdr-task spaces list` shows every space. `shepherdr-task spaces add <folder> [--on <machine>] [--name <name>]
+[--icon <emoji>]` does what New space does, through the running service, so run it on the machine that serves the web
+app. The folder has to exist already, and a folder that has its space gets that one back instead of a second.
+
 ## Serve from an always-on machine
 
 A laptop sleeps, and its app with it. Serve it from a machine that stays on instead: a Mac mini, a cloud VM, any
