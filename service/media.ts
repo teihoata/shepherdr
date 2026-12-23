@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DATA } from "./paths.ts";
 import * as CV from "../core/chat-view.js";
+import { fileType } from "../web/shared/files.ts";
 import { spawn } from "./spawn.ts";
 
 /** no file served here runs as this app's page (an SVG or HTML opened in a tab of its own), nor is sniffed as one */
@@ -21,6 +22,15 @@ export function span(range: string | null, size: number): [number, number] | "ba
   if (!m[1]) { start = Math.max(0, size - Number(m[2])); end = size - 1; }
   else { start = Number(m[1]); end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1; }
   return start > end || start >= size ? "bad" : [start, end];
+}
+
+/** a chat file's served type and download header: viewable text, code, markdown and pictures open inline; only
+ *  download=1 explicitly asks for an attachment */
+export function fileHead(path: string, download: string | null): { type: string; headers: Record<string, string> } {
+  const { type } = fileType(path);
+  const name = path.split("/").pop()!.replace(/"/g, "");
+  const headers: Record<string, string> = download === "1" ? { "content-disposition": `attachment; filename="${name}"` } : {};
+  return { type, headers };
 }
 
 /** a file's bytes (a Blob) as a response: a part when asked for one, its type, cached a while, sandboxed */

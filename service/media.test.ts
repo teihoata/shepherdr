@@ -3,7 +3,20 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { keep, served, smaller, span, THUMB_FROM } from "./media.ts";
+import { fileHead, keep, served, smaller, span, THUMB_FROM } from "./media.ts";
+
+test("viewable text, markdown and diffs are served inline as plain text; download=1 is an attachment", () => {
+  for (const name of ["notes.md", "script.py", "patch.diff"]) {
+    const { type, headers } = fileHead(name, null);
+    const r = served(new Blob(["hello"]), type, null, headers);
+    expect(r.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(r.headers.get("content-disposition")).toBeNull();
+  }
+  const dl = fileHead("dest/a b.py", "1");
+  expect(dl.type).toBe("text/plain; charset=utf-8");
+  expect(dl.headers["content-disposition"]).toBe('attachment; filename="a b.py"');
+  expect(fileHead("notes.md", "0").headers["content-disposition"]).toBeUndefined();
+});
 
 test("a Range header's span", () => {
   expect(span(null, 100)).toBe(null);
