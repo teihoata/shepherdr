@@ -44,6 +44,7 @@ export const NOT_DATA: Record<string, string> = {
   "api:artifacts": "an artifact's own page (HTML made by an agent): opened, not read out; its title, versions and space are in the snapshot's artifacts",
   "api:mcp-apps": "an MCP tool's view (MCP Apps): its HTML and sandbox, drawn in the chat and opened, not read out",
   "api:terminal": "a live terminal's raw screen: its agent's chat is look chat, and screen reads what the page shows",
+  "api:page": "opens a loopback page in a normal browser on its agent's machine (shown there, not read out)",
   "api:screen": "an agent's browser, live (its Screen): a picture, not data; what it shows and who drives is in the snapshot's screens",
   "api:desktop": "a machine's desktop, live (its Screen): a picture, not data",
   "api:voice": "the call itself",

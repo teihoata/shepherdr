@@ -447,5 +447,5 @@ export function openUrlOk(url: unknown): url is string {
   const m = /^\.\/\?([^#\s]*)$/.exec(url);
   if (!m) return false;
   const q = new URLSearchParams(m[1]);
-  return !!q.get("place") && [...q.keys()].every((k) => k === "place" || k === "task" || k === "focus");
+  return !!q.get("place") && [...q.keys()].every((k) => k === "place" || k === "task" || k === "focus" || k === "pane" || k === "screen" || k === "full" || k === "take");
 }

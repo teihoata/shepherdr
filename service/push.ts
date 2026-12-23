@@ -16,6 +16,8 @@ type Out = {
   actions?: PushAction[]; answer?: { chat: string; question: string }; accept?: { task: string }; reply?: { chat: string; to?: string };
   /** #1545: Restart all, for the Assistants a restart of their machine left stopped (that alert's id) */
   restart?: { alert: string };
+  /** a Needs your hands alert: its Screen is taken over as soon as the notification is tapped */
+  take?: { key: string };
 };
 type Recipient = Pick<Out, "topic" | "place">;
 
@@ -32,12 +34,15 @@ export const needKey = (n: any) => `need:${n.chat}:${n.id}`;
 /** what a need's alert says (whether it is sent or not: its space's Notify decides), in words that fit a watch */
 export function needAlert(snap: any, n: any): Out {
   const who = n.task ? taskWho(snap, n.task) : T.assistantWho(snap.places?.find((p: any) => p.id === n.place)?.name);
-  const go = alertUrl({ place: n.place, ...(n.task ? { task: n.task } : {}), ...(n.question?.id ? { focus: n.question.id } : {}) });
+  // Needs your hands: straight to that thread's Screen, full screen and already driving (take=1)
+  const go = n.hands
+    ? alertUrl({ place: n.place, ...(n.task ? { task: n.task } : {}), screen: n.task ? `task:${n.task}` : `chat:${n.place}`, full: true, take: true })
+    : alertUrl({ place: n.place, ...(n.task ? { task: n.task } : {}), ...(n.question?.id ? { focus: n.question.id } : {}) });
   // its card's choices as buttons; a question with none a button may send opens the app; no card: a reply
   const buttons = n.question ? choiceButtons(n.question) : [];
   const acts = n.question ? (buttons.length ? { actions: buttons, answer: { chat: n.chat, question: n.question.id } } : {})
     : n.secret || n.hands ? {} : { actions: [REPLY], reply: { chat: n.chat, ...(n.reply ? { to: n.reply } : {}) } };
-  return { title: watchTitle(T.toastTitle(who, n.question?.queued ? "Asked a question" : T.NEEDS_YOU)), body: excerpt(T.needReason(n), WATCH_BODY), tag: n.task ?? n.chat, topic: "needs", place: n.place, waits: true, url: go, ...acts };
+  return { title: watchTitle(T.toastTitle(who, n.question?.queued ? "Asked a question" : T.NEEDS_YOU)), body: excerpt(T.needReason(n), WATCH_BODY), tag: n.task ?? n.chat, topic: "needs", place: n.place, waits: true, url: go, ...(n.hands ? { take: { key: n.task ? `task:${n.task}` : `chat:${n.place}` } } : {}), ...acts };
 }
 
 export function alertsOf(snap: any, said: (chat: string) => string | undefined = () => undefined): Map<string, Out> {

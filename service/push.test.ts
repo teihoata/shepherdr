@@ -64,6 +64,17 @@ test("inferred task waits stay quiet while requests for the person still alert",
   ]);
 });
 
+test("Needs your hands opens its thread's Screen full screen, already driving", () => {
+  const hands = { id: "hands", chat: "SHOP-1/worker", task: "SHOP-1", place: "sp1", hands: true, text: "Sign in to the shop" };
+  const snap = { tasks: [{ id: "SHOP-1", name: "Fix login", status: "need" }], places: [], settings: [] };
+  const [a] = [...alertsOf({ ...snap, needs: [hands] }).values()];
+  expect(a).toMatchObject({
+    title: "Fix login · Needs you", body: "Sign in to the shop",
+    url: "./?place=sp1&task=SHOP-1&pane=screen&screen=task%3ASHOP-1&full=1&take=1",
+    take: { key: "task:SHOP-1" },
+  });
+});
+
 test("a cleared need gets a quiet replacement even when there is no new alert", () => {
   const need = { id: "q1", chat: "SHOP-1/worker", task: "SHOP-1", place: "sp1", question: { kind: "Question", title: "Deploy now?" } };
   const tasks = [{ id: "SHOP-1", name: "Fix login", status: "need", place: "sp1" }];

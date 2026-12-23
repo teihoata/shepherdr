@@ -9,6 +9,7 @@ import { everything, placeOf, taskChat, taskOf, type ListFilter, type Space } fr
 import { clean, NO_FILTER, type TaskFilter } from '@shared/task-filter.ts'
 import { apply, chatApply } from '@shared/patch.ts'
 import type { IconName } from './icons.ts'
+import { screenRoute } from '@shared/screen-route.ts'
 import { catchLink } from './applink.ts'
 import { heartbeatDue, OPEN_WITHIN, PONG_LATE, PONG_WITHIN, retryIn, SAY_LOST_AFTER } from './link.ts'
 import { expire, loadOutbox, prune, saveOutbox, settle, type Outgoing } from './outbox.ts'
@@ -100,7 +101,8 @@ export interface Registry {
     /** the message box's right end (voice): the mic, and the round button where Send is, a voice call while the box
      *  is empty (SHEP-363); without it the box ends with Send */
     boxEnd?: FC<{ thread: Thread; setText: (value: string) => void; filled: boolean; send: () => void; later?: () => void }>
-    /** an open task's header: back, title, its menu (Terminal and Screen are in it), and Expand and Close in the pane */
+    /** an open task's header: back, title, its menu (Terminal is in it; Screen is in it and a header button while open),
+     *  and Expand and Close in the pane */
     taskHead?: FC<{ task: Task; where: 'chat' | 'pane'; scrolled?: boolean }>
     /** an open task's status line, over its messages */
     taskTop?: FC<{ task: Task }>
@@ -112,11 +114,13 @@ export interface Registry {
     search?: FC<{ close: () => void }>
     /** the picker row a dialog shows for an agent choice lives in picker.tsx; the settings window in settings.tsx */
   }
-  /** buttons at the right of a chat's header, in order: Artifacts, Tasks (Tasks last: it opens where its pane's Close lands). Terminal and Screen are rows of the space's
-   *  name menu instead; the voice call is the message box's round button. `phone`: also in a phone's header (none: the
-   *  rest live in its bottom bar) */
+  /** buttons at the right of a chat's header, in order: Artifacts, Screen while its agent has a browser or desktop
+   *  open, Tasks (Tasks last: it opens where its pane's Close lands). Terminal is a row of the space's name menu instead
+   *  (Screen keeps that row too); the voice call is the message box's round button. `phone`: also in a phone's header
+   *  (none: the rest live in its bottom bar) */
   header: { order: number; phone?: boolean; View: FC<{ thread: Thread }> }[]
-  /** buttons in an open task's header, after its title (none today: Terminal and Screen are in its ⋯ menu) */
+  /** buttons in an open task's header, after its title: Screen while its agent has a browser or desktop open
+   *  (Terminal is in its ⋯ menu) */
   taskHeader: { order: number; View: FC<{ thread: Thread }> }[]
   /** what the right-hand pane can show */
   panes: Pane[]
@@ -322,6 +326,9 @@ export const launchHref = typeof location === 'undefined' ? '' : location.href
 const paneOfUrl = (q: URLSearchParams) => (q.get('artifact') ? 'artifacts' : q.get('task') || (MQ?.matches && q.get('max')) ? 'tasks' : q.get('pane'))
 /** the pane's task from a link: on a phone a maximized one is the pane's */
 const taskOfUrl = (q: URLSearchParams) => q.get('task') ?? (MQ?.matches ? q.get('max') : null)
+/** a screen link's key: "task:<id>" or "chat:<place>"; its pane is the screen and its task is the task's own */
+const taskOfScreen = (key: string) => (key.startsWith('task:') ? key.slice(5) : null)
+const screenStart = screenRoute(params)
 
 let state: State = {
   snap: null,
@@ -334,8 +341,8 @@ let state: State = {
     phone: !!MQ?.matches,
     narrow: !!MQ2?.matches,
     at: params.get('place') ?? stored('shepherdr.at', ''),
-    pane: paneOfUrl(params),
-    task: taskOfUrl(params),
+    pane: screenStart ? 'screen' : paneOfUrl(params),
+    task: screenStart ? taskOfScreen(screenStart.key) : taskOfUrl(params),
     // a phone has no middle beside a pane: a maximized task opens as its pane
     max: MQ?.matches ? null : params.get('max'),
     art: params.get('artifact'),
@@ -350,8 +357,8 @@ let state: State = {
     tterm: false,
     termTask: false,
     aterm: {},
-    scr: null,
-    scrFull: false,
+    scr: screenStart ? { key: screenStart.key, src: 'b', drive: screenStart.take } : null,
+    scrFull: screenStart?.full ?? false,
     settings: null,
     search: false,
     open: {},
@@ -465,13 +472,20 @@ if (typeof window !== 'undefined')
 type Step = Pick<UI, 'at' | 'pane' | 'task' | 'art' | 'max' | 'artWide' | 'scrFull' | 'settings' | 'drawer' | 'search'>
 const stepOf = (ui: UI): Step => ({ at: ui.at, pane: ui.pane, task: ui.task, art: ui.art, max: ui.max, artWide: ui.artWide, scrFull: ui.scrFull, settings: ui.settings, drawer: ui.drawer, search: ui.search })
 
-function urlOf(s: Step) {
+function urlOf(s: Step, scr = state.ui.scr) {
   const q = new URLSearchParams()
   if (s.at) q.set('place', s.at)
   if (s.max) q.set('max', s.max)
   if (s.task) q.set('task', s.task)
   else if (s.art) q.set('artifact', s.art)
-  else if (s.pane) q.set('pane', s.pane)
+  if (s.pane === 'screen') {
+    q.set('pane', 'screen')
+    if (scr) {
+      q.set('screen', scr.key)
+      if (s.scrFull) q.set('full', '1')
+      if (scr.drive && s.scrFull) q.set('take', '1')
+    }
+  } else if (!s.task && !s.art && s.pane) q.set('pane', s.pane)
   const t = q.toString()
   return location.pathname + (t ? `?${t}` : '')
 }
@@ -522,7 +536,8 @@ export function openLink(href: string, step = false) {
   const pane = q.get('pane')
   const max = q.get('max')
   const focus = q.get('focus')
-  const chatLink = !art && (task || max || !pane) ? { place: place ?? state.ui.at, task: task ?? max, focus } : null
+  const screen = screenRoute(q)
+  const chatLink = !screen && !art && (task || max || !pane) ? { place: place ?? state.ui.at, task: task ?? max, focus } : null
   const targetTask = state.snap && chatLink?.task ? taskOf(state.snap, chatLink.task) : undefined
   const targetPlace = state.snap && chatLink && !chatLink.task ? placeOf(state.snap, chatLink.place) : undefined
   const chat = targetTask ? taskChat(targetTask) : targetPlace?.chat
@@ -534,15 +549,16 @@ export function openLink(href: string, step = false) {
       drawer: false,
       search: false,
       ...(place ? { at: place } : {}),
-      task: task ?? (state.ui.phone ? max : null),
+      task: screen ? taskOfScreen(screen.key) : task ?? (state.ui.phone ? max : null),
       art,
       ...(art ? { artV: null, artBack: step && (!place || place === state.ui.at) ? artifactBackFrom(state.ui, art) : null } : {}),
-      pane: art ? 'artifacts' : task || (max && state.ui.phone) ? 'tasks' : pane && pane !== 'screen' ? pane : state.ui.phone ? null : state.ui.pane,
+      pane: art ? 'artifacts' : screen ? 'screen' : task || (max && state.ui.phone) ? 'tasks' : pane && pane !== 'screen' ? pane : state.ui.phone ? null : state.ui.pane,
       // A space link gives the middle back to the space. A task link must show the task only once.
       max: max && !state.ui.phone ? max : clearMax ? null : state.ui.max,
       artWide: false,
-      scrFull: false,
-      jump: focus,
+      ...(screen ? { scr: { key: screen.key, src: state.ui.scr?.key === screen.key ? state.ui.scr.src : 'b', drive: screen.take } } : {}),
+      scrFull: screen ? screen.full : false,
+      jump: screen ? null : focus,
       chatLink,
       ...(chat && state.ui.aterm[chat] ? { aterm: { ...state.ui.aterm, [chat]: false } } : {}),
     })

@@ -1,10 +1,11 @@
 // Screens: an agent's browser and desktop, to watch and to take over. Every chat (its name's menu) and every open task
-// (its ⋯ menu) has a Screen row beside Terminal, whether or not the agent is using them. The view opens in
-// the pane (full screen on a phone): Browser and Desktop tabs, an address bar with reload on the Browser tab, the live
-// picture, the machine under the title. Where the agent is not using it, it is yours and there is no bar at the
-// bottom; where it is, one pinned line says who is driving with one button: Take over, then Hand back. A task whose
-// agent has one open shows a small live picture in its thread; one stuck on a step only a person can do shows a
-// "Needs your hands" card with Skip and Take over.
+// (its ⋯ menu) has a Screen row beside Terminal, whether or not the agent is using them; while its agent has a browser
+// or desktop open, the thread's header also shows a Screen button. The view opens in the pane (full screen on a
+// phone): Browser and Desktop tabs, an address bar with reload on the Browser tab, the live picture, the machine
+// under the title. Where the agent is not using it, it is yours and there is no bar at the bottom; where it is, one
+// pinned line says who is driving with one button: Take over, then Hand back. A task whose agent has one open shows a
+// small live picture in its thread; one stuck on a step only a person can do shows a "Needs your hands" card with
+// Skip and Take over. A Needs your hands push opens its Screen full screen, already driving.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { PaneFrame } from '@client/App.tsx'
 import { act as call, definePlugin, getState, notice, openSettings, openTask, setUI, togglePane, tryAct, useSnap, useUI, type ScreenAt, type Thread } from '@client/kernel.ts'
@@ -15,8 +16,10 @@ import { DoneRow } from '@plugins/chat/cards.tsx'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
 import { shortUrl, toUrl, type BrowserDown, type BrowserUp } from '@shared/browser.ts'
 import type { Chat, ScreenInfo, Snapshot, Task } from '@shared/types.ts'
-import { isEverything, machineLabel, placeOf, spaceName, taskOf, tasksIn, tstate } from '@shared/view.ts'
+import { isEverything, machineLabel, placeOf, spaceName, tasksIn, tstate } from '@shared/view.ts'
 import { screenKey, screenRow } from './menu.ts'
+import { ScreenButton } from './header.tsx'
+import { infoOf, openScreen, partsOf, sourceOf } from './open.ts'
 import { fit, keyEvent, modifiers, toPage, type Size } from '@plugins/browser/input.ts'
 import { browserPress, deskPress, enterDevice, keysymOf, leaveDevice, refit, spotIn, stillTap, tapDone, wheelSteps, WHOLE, type Mods, type Pt, type Tap, type View } from './full.ts'
 import { coarse, FullBar, KeyRow, pasteFrom, Surface, TypeBox, type Remote } from './fullview.tsx'
@@ -34,24 +37,6 @@ const wsUrl = (path: string) => {
   const url = new URL(path, location.href)
   url.protocol = url.protocol.replace('http', 'ws')
   return url
-}
-
-/** whose screen: a chat's, a task's or a machine's desktop */
-function partsOf(snap: Snapshot, key: string) {
-  const [kind, ...rest] = key.split(':')
-  const id = rest.join(':')
-  const task = kind === 'task' ? taskOf(snap, id) : undefined
-  const place = kind === 'chat' ? id : task?.place
-  const machine = kind === 'machine' ? id : (snap.places.find((p) => p.id === place)?.machine ?? snap.host)
-  return { kind: kind as 'chat' | 'task' | 'machine', id, task, place, machine }
-}
-
-/** every chat and task has a screen: where the agent isn't using one it is idle, and yours to use */
-function infoOf(snap: Snapshot, key: string): ScreenInfo {
-  const known = snap.screens?.[key]
-  const { kind, machine } = partsOf(snap, key)
-  if (kind === 'machine') return known ?? { d: { of: machine, own: false } }
-  return { b: known?.b ?? { url: '' }, d: known?.d ?? { of: machine, own: !snap.config?.desktops?.includes(machine) }, ...known }
 }
 
 /* ---------- the browser's live picture ---------- */
@@ -517,7 +502,9 @@ function ScreenPane() {
   useEffect(() => {
     typeAt(null)
     if (full) {
-      // a computer's keyboard types into the screen at once; a phone's comes up with the keyboard button
+      // arriving full screen (a Needs your hands link too) shows the bar: its keyboard button or a tap types
+      setBarOn(true)
+      // a computer's keyboard types into the screen at once; a phone's comes up with a tap or the keyboard button
       if (!coarse()) setTimeout(() => typing.current?.focus({ preventScroll: true }), 0)
       // the browser's full screen ended (Esc, the system's Back): the view leaves it too
       const off = () => {
@@ -539,12 +526,26 @@ function ScreenPane() {
   }, [full])
   // the Screen view closed while full: full screen goes with it
   useEffect(() => () => { if (getState().ui.scrFull) setUI({ scrFull: false }) }, [])
+  // a Screen link with take=1 (a Needs your hands alert), or Take over: tell the server once this view is driving
+  const scNow = snap && scr ? infoOf(snap, scr.key) : null
+  const srcNow = snap && scr ? sourceOf(snap, scr.key, scr.src) : 'b'
+  const idleNow = !scNow || (!scNow.active && !(scNow.hands && !scNow.hands.settled) && !scNow.d?.busy)
+  const took = useRef('')
+  useEffect(() => {
+    if (!scr?.drive) { took.current = ''; return }
+    if (!scNow || idleNow) return
+    const id = `${scr.key}:${srcNow}`
+    if (took.current === id) return
+    took.current = id
+    if (srcNow === 'b') send({ type: 'take' })
+    void act(scr.key, 'take', { src: srcNow })
+  }, [!!snap, scr?.key, scr?.drive, srcNow, idleNow])
   if (!snap || !scr) return null
   const k = scr.key
   const sc = infoOf(snap, k)
   const { kind, id, task: t, place, machine } = partsOf(snap, k)
   const ph = ui.phone
-  const src: 'b' | 'd' = sc[scr.src] ? scr.src : sc.b ? 'b' : 'd'
+  const src: 'b' | 'd' = sourceOf(snap, k, scr.src)
   const hands = !!sc.hands && !sc.hands.settled
   const busy = src === 'd' && !!sc.d?.busy
   const isIdle = !sc.active && !hands && !busy
@@ -561,8 +562,6 @@ function ScreenPane() {
   }
   const take = () => {
     setScr({ drive: true })
-    if (src === 'b') send({ type: 'take' })
-    void act(k, 'take', { src })
     bump()
   }
   const handBack = (said?: string) => {
@@ -710,12 +709,6 @@ function ScreenPane() {
   )
 }
 
-const openScreen = (key: string, drive = false) => {
-  const snap = getState().snap
-  const sc = snap ? infoOf(snap, key) : {}
-  setUI({ scr: { key, src: sc.b ? 'b' : 'd', drive }, pane: 'screen', settings: null, drawer: false, art: null, task: key.startsWith('task:') ? key.slice(5) : null })
-}
-
 /* ---------- in a thread: the small live picture, and Needs your hands ---------- */
 
 const shotUrl = (key: string, src: 'b' | 'd') => `api/screen/shot?key=${encodeURIComponent(key)}&src=${src}`
@@ -746,7 +739,7 @@ function HandsCard({ k, sc, t, ref_ }: { k: string; sc: ScreenInfo; t: Task; ref
         <div className="acts">
           {/* Skip tells the agent to find another way */}
           <Btn onClick={() => void act(k, 'skip')}>Skip</Btn>
-          <Btn kind="pri" onClick={() => { openScreen(k, true); void act(k, 'take', { src: sc.b ? 'b' : 'd' }) }}>Take over</Btn>
+          <Btn kind="pri" onClick={() => openScreen(k, true)}>Take over</Btn>
         </div>
       </div>
     </>
@@ -784,6 +777,10 @@ export function handsCards(snap: Snapshot, thread: Thread) {
 export default definePlugin({
   name: 'screens',
   setup(reg) {
+    // the header's Screen button while its agent has a screen open (a task's header has its own slot; a maximized task
+    // also draws the chat header's buttons, so those leave a task thread to taskHeader)
+    reg.header.push({ order: 46, phone: true, View: ({ thread }) => (thread.task ? null : <ScreenButton thread={thread} />) })
+    reg.taskHeader.push({ order: 1, View: ScreenButton })
     reg.spaceMenu.push({ order: 6, rows: (p, head) => (head ? [screenRow(getState().ui, screenKey(p.id), openScreen)] : []) })
     reg.taskMenu.push({ order: 6, rows: (t, where) => (where === 'thread' ? [screenRow(getState().ui, screenKey(t.place, t.id), openScreen)] : []) })
     reg.panes.push({ id: 'screen', View: ScreenPane })

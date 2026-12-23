@@ -214,11 +214,18 @@ export function notifies(snap: Pick<Snapshot, 'settings'>, a: Pick<Alert, 'go' |
   return n === 'All' || (n === 'Needs me' && !a.message)
 }
 
-/** where a tap on an alert opens: the place, the task and the card to bring into view */
-export function alertUrl(go: Alert['go']) {
+/** where a tap on an alert opens: the place, the task and the card to bring into view; a screen link also names its
+ *  Screen, and full/take open it full screen driving the agent's browser or desktop */
+export function alertUrl(go: Alert['go'] & { screen?: string; full?: boolean; take?: boolean }) {
   const q = new URLSearchParams({ place: go.place })
   if (go.task) q.set('task', go.task)
   if (go.focus) q.set('focus', go.focus)
+  if (go.screen) {
+    q.set('pane', 'screen')
+    q.set('screen', go.screen)
+    if (go.full) q.set('full', '1')
+    if (go.take) q.set('take', '1')
+  }
   return `./?${q}`
 }
 
@@ -240,6 +247,8 @@ export interface PushPayload {
   clear?: true
   /** the card a button answers, and the buttons (devices that show them) */
   answer?: { chat: string; question: string }
+  /** a Needs your hands alert: its Screen is taken over as soon as the notification is tapped */
+  take?: { key: string }
   actions?: { action: string; title: string }[]
 }
 

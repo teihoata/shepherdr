@@ -386,7 +386,7 @@ test("open: only the asking device's page on screen gets go; none yet, its first
 });
 
 test("open: only a Shepherdr alert link", () => {
-  for (const ok of ["./?place=sp1", "./?place=sp1&task=HERD-5&focus=q1", "./#accept=HERD-4", "./#accept=m3%3AHERD-4"]) expect(openUrlOk(ok)).toBe(true);
+  for (const ok of ["./?place=sp1", "./?place=sp1&task=HERD-5&focus=q1", "./?place=sp1&task=HERD-5&pane=screen&screen=task%3AHERD-5&full=1&take=1", "./#accept=HERD-4", "./#accept=m3%3AHERD-4"]) expect(openUrlOk(ok)).toBe(true);
   for (const bad of ["https://evil.test/", "/?place=sp1", "./?task=HERD-5", "./?place=sp1&next=https://x", "javascript:alert(1)", "./#accept=", "./#settings", 5, null])
     expect(openUrlOk(bad)).toBe(false);
 });
