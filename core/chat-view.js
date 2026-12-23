@@ -495,14 +495,19 @@ export function subagentsOf(terms, addr, now = Date.now()) {
   return out.sort((a, b) => a.at - b.at);
 }
 
-// Media an agent puts in its message (SHEP-142): a Markdown picture ![alt](path) or a link [words](path) to a local
-// image or video file (an absolute path, ~/…, file://… or one relative to its folder). The chat shows each one right
-// there, under the words (pictures as thumbnails, a video with a player), and keeps the rest of the words as they are:
-// a picture leaves the words, a link leaves its own words. Code (fenced or `inline`) is never read for media, and a web
-// address stays a link. { text, media: [{ path, name, alt, kind: "image" | "video" }] }, each path once, at most 12.
+// Media and documents an agent puts in its message (SHEP-142): a Markdown picture ![alt](path) or a link [words](path) to a
+// local image, video or document file (an absolute path, ~/…, file://… or one relative to its folder). The chat shows
+// each one right there, under the words (pictures as thumbnails, a video with a player, a document as a file tile), and
+// keeps the rest of the words as they are: a picture leaves the words, a link leaves its own words. Code (fenced or
+// `inline`) is never read for media, and a web address stays a link. { text, media: [{ path, name, alt, kind: "image" |
+// "video" | "file" }] }, each path once, at most 12.
 export const MEDIA_IMAGE = /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i;
 export const MEDIA_VIDEO = /\.(mp4|m4v|webm|mov|ogv)$/i;
-export const mediaKind = (name) => (MEDIA_IMAGE.test(String(name ?? "")) ? "image" : MEDIA_VIDEO.test(String(name ?? "")) ? "video" : null);
+export const MEDIA_FILE = /\.(md|txt|pdf|html|csv|json|log|diff)$/i;
+export const mediaKind = (name) => {
+  const s = String(name ?? "");
+  return MEDIA_IMAGE.test(s) ? "image" : MEDIA_VIDEO.test(s) ? "video" : MEDIA_FILE.test(s) ? "file" : null;
+};
 const MEDIA_MAX = 12;
 export function mediaIn(text, { cwd = null, home = null } = {}) {
   const src = String(text ?? "");
