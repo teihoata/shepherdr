@@ -30,9 +30,11 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 
 - Off until you switch it on in Settings › Plugins. Then Files sits beside Artifacts and Tasks (the folder button in a
   chat's header, Files in a phone's bottom bar, G F).
-- It shows the shown space's folder on the machine the space lives on, as a tree. Tap a file to read it (text, and
-  pictures). Drop files from your computer on a folder to put them there; drag a file or folder onto another folder to
-  move it (on a computer). A right click, or a long press on a phone, has Download: a file as it is, a folder as a zip.
+- It shows the shown space's folder on the machine the space lives on, as a tree. Tap a file to open it in the same
+  viewer chat attachments use: Markdown formatted, text, code, logs, CSV, JSON and diffs as monospace, PDF and HTML
+  in a frame, and pictures. A file that can't be loaded says so in the viewer, and Share / Save is last in its bar.
+  Drop files from your computer on a folder to put them there; drag a file or folder onto another folder to move it (on
+  a computer). A right click, or a long press on a phone, has Download: a file as it is, a folder as a zip.
 - Only inside the space's folder: a path never leaves it, and a link that leads out of it is shown greyed and never
   followed. `.git` is left out of the tree and of a zip. Dropped folders aren't uploaded: zip them first.
 - Sizes: text shows its first 400 KB. On the machine that serves Shepherdr, an upload is at most 100 MB. On another

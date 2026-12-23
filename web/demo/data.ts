@@ -266,6 +266,10 @@ export const chats: Record<string, Chat> = Object.fromEntries(
     chat(EV, [
       a('Morning, Sam. Watering reminders is still in progress. Three things are ready for you:', { at: today(7, 30), suggests: ['Show me what needs me'] }),
       me('', { at: today(9, 11), file: { name: 'supplier-quotes-november.pdf', path: '/demo/supplier-quotes-november.pdf' } }),
+      me('', { at: today(9, 11), file: { name: 'supplier-quotes-november.md', path: '/demo/supplier-quotes-november.md' } }),
+      me('', { at: today(9, 11), file: { name: 'quotes-compare.csv', path: '/demo/quotes-compare.csv' } }),
+      me('', { at: today(9, 11), file: { name: 'supplier-notes.html', path: '/demo/supplier-notes.html' } }),
+      me('', { at: today(9, 11), file: { name: 'missing-report.pdf', path: '/demo/missing-report.pdf' } }),
       me('Nice. Add a task to make the checkout button bigger on phones.', { at: today(9, 12), reactions: [{ emoji: '👀', by: 'them' }] }),
       a('Added Bigger checkout button on phones to #shop and started it.', { at: today(9, 12), reactions: [{ emoji: '🎉', by: 'me' }] }),
       did(today(9, 12), [['run', 'shepherdr-task add', '"Bigger checkout button on phones"'], ['run', 'shepherdr-task start', '"Bigger checkout button on phones"']]),

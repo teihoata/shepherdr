@@ -575,11 +575,13 @@ textarea.cin{overflow-y:auto}
 .arm>span{display:grid;place-items:center;width:calc(var(--ic) + 4px);height:calc(var(--ic) + 4px);border-radius:50%;background:rgb(0 0 0/.6);color:#fff;box-shadow:0 0 0 1px rgb(255 255 255/.35)}
 .arm .i{width:12px;height:12px;stroke-width:2}
 .arm:focus-visible{outline-offset:-2px}
-.lbox{position:fixed;inset:0;display:flex;flex-direction:column;background:rgb(0 0 0/.88);color:#fafafa;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.lbox{position:fixed;inset:0;display:flex;flex-direction:column;background:rgb(0 0 0/.88);color:#fafafa;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);--fg:#fafafa;--sub:#d4d4d4;--muted:#a3a3a3;--control:rgb(255 255 255/.1);--control2:rgb(255 255 255/.16);--line:rgb(255 255 255/.08);--line2:rgb(255 255 255/.12);--well:#141414;--overlay:#1f1f1f;--link:#8ab4f8;--green:#4ade80;--red:#f87171}
 .lbox:focus{outline:0}
 .lbar{display:flex;align-items:center;gap:4px;min-height:max(52px,var(--hd));padding:0 8px 0 16px;pointer-events:auto}
 .lbar .ib{color:#d4d4d4}.lbar .ib:hover{background:rgb(255 255 255/.1);color:#fafafa}
 .lbar .ib:focus-visible{outline-color:#fafafa}
+.lbar .fv-save{margin-left:4px;flex:none}
+.fv-save:disabled{opacity:.45;cursor:default}
 .lname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:500}
 .lbody{flex:1;min-height:0;display:grid;place-items:center;padding:0 16px 16px}
 .lbody>*{pointer-events:auto}
@@ -591,6 +593,30 @@ textarea.cin{overflow-y:auto}
 .lsub{color:var(--muted);font-size:14px;line-height:20px}
 .lfile .btn{margin-top:8px}
 .lfile a.btn{color:inherit;text-decoration:none}
+/* the file viewer over the whole screen: documents, text, PDF/HTML frames and readable error states */
+.fv-body{grid-template-rows:minmax(0,1fr);place-items:stretch;overflow:hidden}
+.fv-shell{display:flex;flex-direction:column;gap:8px;width:100%;height:100%;min-width:0;min-height:0}
+.fv-main{flex:1;min-width:0;min-height:0;display:flex}
+.fv-center{align-items:center;justify-content:center}
+.fv-card{display:grid;justify-items:center;gap:8px;width:min(360px,100%);padding:24px;border-radius:16px;background:var(--overlay);color:var(--fg);text-align:center;box-shadow:inset 0 0 0 1px var(--line2)}
+.fv-msg{margin:4px 0 0;color:var(--sub);font-size:14px;line-height:20px;overflow-wrap:anywhere}
+.fv-problem{color:#fca5a5}
+.fv-wait{display:flex;align-items:center;gap:8px;color:#d4d4d4;font-size:14px;line-height:20px}
+.fv-alert{flex:none;display:flex;align-items:flex-start;gap:8px;padding:8px 12px;border-radius:8px;background:rgb(248 113 113/.16);color:#fecaca;font-size:13px;line-height:18px;overflow-wrap:anywhere}
+.fv-alert .i{flex:none;margin-top:1px}
+.fv-doc-wrap{flex-direction:column;gap:8px}
+.fv-note{flex:none;padding:8px 12px;border-radius:8px;background:rgb(255 255 255/.08);color:#d4d4d4;font-size:13px;line-height:18px}
+.fv-scroll{flex:1;min-height:0;width:100%;overflow:auto;overscroll-behavior:contain;border-radius:12px;background:#0f0f0f;box-shadow:inset 0 0 0 1px rgb(255 255 255/.12);color:#ededed}
+.fv-text{margin:0;padding:16px;font:13px/20px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
+.fv-md{padding:4px 0}
+.fv-md .md{max-width:780px;margin:0 auto;padding:16px 20px 28px;color:#fafafa;font-size:15px;line-height:24px}
+.fv-md .md code{background:rgb(255 255 255/.12)}
+.fv-md .md .code{background:#171717;box-shadow:inset 0 0 0 1px rgb(255 255 255/.12)}
+.fv-frame-wrap{align-items:stretch}
+.fv-frame{display:block;width:100%;height:100%;min-height:0;border:0;border-radius:8px;background:#fff}
+.fv-img,.fv-video{max-width:100%;max-height:100%;object-fit:contain;border-radius:4px}
+.fv-img{background:#0f0f0f}
+@media(max-width:767px){.fv-body{padding:0 12px 12px}.fv-md .md{padding:12px 14px 24px;font-size:15px}}
 
 /* SHEP-325: where a task works: its tag (a tap shows that repo's tasks), a repo's head in Everything's Tasks */
 .wtag{position:relative;display:inline-flex;align-items:center;gap:4px;max-width:100%;color:var(--muted);font-size:inherit;line-height:inherit;cursor:pointer;vertical-align:top}
