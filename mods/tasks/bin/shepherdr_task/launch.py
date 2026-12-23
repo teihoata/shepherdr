@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from .base import ASK_HOME, ENTRY, Fail, git, hc_json, HOME, now, run, SHARE, WORKTREES
+from .base import ASK_HOME, ENTRY, Fail, git, hc_json, HOME, now, run, SHARE, STORE, WORKTREES
 from .settings import agent_key, ASSISTANT_TEMPLATES, cli_env, CLAUDE_PROFILE, REVIEW_TOOLS, codex_too_old, codex_update_words, bare, BRANCH_PATTERN, branch_pattern_problem, keep_review, notes, notes_part, review_limits, settings_block, settings_for, task_settings, TEMPLATES
 from .templates import instructions
 from .agents import detail, LINE_MAX, live_agents, ROW_MAX, SUMMARY_MAX
@@ -522,15 +522,29 @@ def clean_env(argv):
 
 def in_shell(argv):
     """Runs the agent in the person's interactive shell, as Herdr does: their functions and
-    aliases apply (claude() adding flags), and the shell stays when the agent exits."""
+    aliases apply (claude() adding flags), and the shell stays when the agent exits. When the launch
+    sets SHEPHERDR_TASK_AGENT_EXIT_FILE, a non-zero exit's code is left there for the task card."""
     sh = os.environ.get("SHELL") or "/bin/sh"
     name = os.path.basename(sh)
     flag = "-lic" if sys.platform == "darwin" else "-ic"
     if name in ("bash", "zsh", "sh", "ksh", "dash"):
-        return [sh, flag, '"$@"; exec "$0" -i', sh] + argv
+        return [sh, flag,
+                '"$@"; rc=$?; if [ "$rc" -ne 0 ] && [ -n "$SHEPHERDR_TASK_AGENT_EXIT_FILE" ]; then '
+                'printf "%s" "$rc" > "$SHEPHERDR_TASK_AGENT_EXIT_FILE" 2>/dev/null; fi; exec "$0" -i', sh] + argv
     if name == "fish":
-        return [sh, flag, " ".join(shlex.quote(a) for a in argv) + "; exec fish -i"]
+        return [sh, flag,
+                " ".join(shlex.quote(a) for a in argv) + "; set -l __shepherdr_rc $status; "
+                'if test $__shepherdr_rc -ne 0; and test -n "$SHEPHERDR_TASK_AGENT_EXIT_FILE"; '
+                'printf "%s" $__shepherdr_rc > "$SHEPHERDR_TASK_AGENT_EXIT_FILE" 2>/dev/null; end; exec fish -i']
     return argv
+
+
+def agent_exit_file(s, task):
+    """Where this launch's shell wrapper records a non-zero exit code (read by the task list/tick)."""
+    slug = getattr(s, "slug", None) or str(s.key(task)).split("#")[0]
+    d = os.path.join(STORE, ".agent-exit")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, f"{slug}-{task['id']}-{secrets.token_hex(6)}")
 
 
 # ---- workers run at low priority (HERD-61) ---------------------------------------------------
@@ -1230,7 +1244,10 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     # SHEPHERDR_BROWSER_TASK and SHEPHERDR_BROWSER_SPACE: whose tab shepherdr-browser drives in which space's browser, and whose
     # desktop shepherdr-desktop uses (3.2; HERD-57), for it and its children. guard_argv: nothing it runs can take down
     # the live session it runs in (SHEP-323).
+    exits = None if role else agent_exit_file(s, task)
     env = [*browser_env(key, bare(space)), f"SHEPHERDR_TASK_CODEX_AUTO_REVIEW={int(auto_review)}"]
+    if exits:
+        env.append(f"SHEPHERDR_TASK_AGENT_EXIT_FILE={exits}")
     r = run(["hc", "run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name,
              *labels, *rel, "--", *low_priority(clean_env(["env", *env, *in_shell(guard_argv(cmd))]), name)])
     try:
@@ -1240,6 +1257,8 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     if r.returncode != 0 or not out.get("address"):
         raise Fail((r.stderr or r.stdout).strip() or "hc run failed")
     a = {"address": out["address"], "agent": agent_key(argv), "argv": argv, "at": now()}
+    if exits:
+        a["exit_file"] = exits
     if parent:
         a["parent"] = parent
     s.dirty = True

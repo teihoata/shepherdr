@@ -237,6 +237,55 @@ GONE = "Its agent is no longer running."
 BY_YOU = "Stopped by you."
 NOT_TRUSTED = "You didn't trust its folder, so it didn't start."
 
+# A restarted agent that fails its command fails within moments (an obsolete flag, a missing CLI). Say so on
+# the card with the failing command, not only the bare GONE line.
+IMMEDIATE_EXIT_MS = 10_000
+
+
+def exit_from_file(path):
+    """(code, at) written by the launch wrapper after an agent exits non-zero, or (None, None)."""
+    try:
+        with open(path) as f:
+            code = int(f.read().strip())
+        return code, int(os.stat(path).st_mtime * 1000)
+    except (OSError, ValueError):
+        return None, None
+
+
+def last_exit(task):
+    """(code, ended_at, agent) for the task's last agent when it exited non-zero, else None."""
+    a = (task.get("agents") or [None])[-1]
+    if not isinstance(a, dict):
+        return None
+    code, at = a.get("exit_code"), a.get("exit_at") or a.get("ended")
+    if code is None and a.get("exit_file"):
+        code, at = exit_from_file(a["exit_file"])
+    if not isinstance(code, int) or code == 0:
+        return None
+    return code, at or a.get("at") or 0, a
+
+
+def immediate_crash_reason(task, live=None):
+    """The failing command's summary when the last agent exited non-zero right after starting, else None.
+    Also reads a terminal record's own exit_code (for a finish `_track` recorded directly)."""
+    got = last_exit(task)
+    if not got and live:
+        k = next((x for x in live if isinstance(x, dict) and isinstance(x.get("exit_code"), int)
+                  and x.get("exit_code") != 0 and x.get("state") != "live"), None)
+        if k:
+            a = (task.get("agents") or [{}])[-1]
+            got = (k["exit_code"], k.get("finished_ms") or k.get("exit_at") or a.get("at") or 0, a)
+    if not got:
+        return None
+    code, ended, a = got
+    started = a.get("at") if isinstance(a, dict) else None
+    if isinstance(started, (int, float)) and ended - started > IMMEDIATE_EXIT_MS:
+        return None
+    cmd = " ".join(str(x) for x in (a.get("argv") or []) if x is not None)
+    if len(cmd) > 140:
+        cmd = cmd[:139].rstrip() + "…"
+    return f"Its agent exited with exit code {code} right after starting" + (f": {cmd}" if cmd else ".")
+
 
 def carried_on(task, live, states=None):
     """A stopped task's agent took up work again: after the person's Stop, a new turn (its agents' turns
@@ -273,7 +322,11 @@ def stopped_facts(task, status, needs, why):
     if status != "needs" or needs != "stopped":
         return {}
     by = task.get("stopped_by") if task.get("stopped_by") in ("you", "error", "limit") else "error"
-    return {"stopped_by": by, "stopped_why": task.get("stopped_why") or (GONE if why == STOPPED else why) or GONE}
+    why_text = task.get("stopped_why")
+    crash = immediate_crash_reason(task)
+    if crash and (not why_text or why_text == GONE):
+        why_text = crash
+    return {"stopped_by": by, "stopped_why": why_text or (GONE if why == STOPPED else why) or GONE}
 
 
 def clear_stopped(task):
@@ -851,7 +904,7 @@ STARTING_MS = 90_000
 def starting(task):
     """An agent was started for it under STARTING_MS ago and hasn't ended."""
     last = (task.get("agents") or [None])[-1]
-    if last and last.get("ended"):
+    if last and (last.get("ended") or immediate_crash_reason(task)):
         return False
     at = max([x for x in (task.get("started"), (last or {}).get("at"), (task.get("review") or {}).get("at")) if isinstance(x, (int, float))] or [0])
     return now() - at < STARTING_MS

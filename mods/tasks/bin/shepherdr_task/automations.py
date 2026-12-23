@@ -16,7 +16,7 @@ from . import analytics, rename
 from .base import ENTRY, Fail, git, guard, hc_json, layout, now, plugin_off, STORE, WHERE
 from .when import parse_at
 from .settings import bare, check_automatic_agent, set_task, settings_for, SET_KEYS, worker_argv, worktrees_on
-from .agents import agent_running, live_agents, starting, status_of, task_status
+from .agents import agent_running, exit_from_file, live_agents, starting, status_of, task_status
 from .sessions import session_of
 from .launch import default_space
 from .store import locate, open_store, read_list, Store, store_files
@@ -1104,21 +1104,33 @@ def cmd_track(args):
     seen = None
     shell_since = None
 
-    def ended(at):
+    def ended(at, k=None):
         with Store(locate(args.folder)) as s:
             a = next((a for a in s.find(args.id)["agents"] if a["address"] == args.address), None)
             if a and not a.get("ended"):
+                if isinstance((k or {}).get("exit_code"), int) and k["exit_code"] != 0 and a.get("exit_code") is None:
+                    a["exit_code"], a["exit_at"] = k["exit_code"], k.get("finished_ms") or at
                 a["ended"] = at
                 s.dirty = True
+
+    def noted_exit():
+        with Store(locate(args.folder)) as s:
+            a = next((a for a in s.find(args.id)["agents"] if a["address"] == args.address), None)
+            if a and a.get("exit_file") and a.get("exit_code") is None:
+                code, at = exit_from_file(a["exit_file"])
+                if code:
+                    a["exit_code"], a["exit_at"] = code, at
+                    s.dirty = True
 
     while True:
         k = hc_json("get", args.address)
         if not k or k.get("state") != "live":
-            return ended(now())
+            return ended(now(), k)
         if not agent_running(k):
             shell_since = shell_since or time.time()
+            noted_exit()
             if time.time() - shell_since > 60:
-                return ended(int(shell_since * 1000))
+                return ended(int(shell_since * 1000), k)
         else:
             shell_since = None
             pid = (k.get("foreground") or {}).get("pid")
