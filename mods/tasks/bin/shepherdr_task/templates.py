@@ -229,6 +229,14 @@ WORKER_MD_BEFORE_NOPROOF = our_name(WORKER_MD_BEFORE_NAME)
 NOPROOF_OLD = "A change too small to show gets a line in your chat instead."
 NOPROOF_RULE = ("A change too small to show needs no page: ready then takes `--no-proof \"<why>\"` instead, shown on the card.")
 WORKER_MD = WORKER_MD_BEFORE_NOPROOF.replace(NOPROOF_OLD, NOPROOF_RULE)
+# Since a Claude reviewer gets reviewer.md as its system prompt from its command (never --add-dir).
+REVIEWER_PROMPT_OLD = ("Its prompt gives it the brief, the diff, the Must fix level and ~/.config/herdr-core/templates/reviewer.md, "
+                       "and asks for its findings as its last message, must-fix apart from follow-up.")
+REVIEWER_PROMPT_RULE = ("Its prompt gives it the brief, the diff, the Must fix level and, for a Codex reviewer, "
+                        "~/.config/herdr-core/templates/reviewer.md (a Claude reviewer gets that file as its system prompt from "
+                        "its command), and asks for its findings as its last message, must-fix apart from follow-up.")
+WORKER_MD_BEFORE_REVIEWER_PROMPT = WORKER_MD
+WORKER_MD = WORKER_MD.replace(REVIEWER_PROMPT_OLD, REVIEWER_PROMPT_RULE)
 
 REVIEWER_MD_BEFORE_SUBAGENT = """You review one Herdr task's work before it can merge. Read only: never edit files, commit or push.
 - Read the task, then the diff of its branch against its base, and run the project's checks.
@@ -287,7 +295,7 @@ OLD_WORKER_READY = """You work on one Herdr task. Stay within the task's scope a
 - When the work is finished, run the `shepherdr-task ready` command given at the end of your brief, with a short summary. That puts the task in Ready for the person, who accepts it. Never mark a task done yourself.
 """
 OLD_WORKER_MD = OLD_WORKER_READY.split("- When the work is finished")[0]
-OLD_WORKERS = (WORKER_MD_BEFORE_NOPROOF, WORKER_MD_BEFORE_NAME, WORKER_MD_BEFORE_STARTUP, WORKER_MD_BEFORE_TRUST,WORKER_MD_BEFORE_LIMIT_ROUNDS, WORKER_MD_BEFORE_TURN0, WORKER_MD_BEFORE_NOROUND, WORKER_MD_BEFORE_LIMIT, WORKER_MD_BEFORE_OPTIONS, WORKER_MD_BEFORE_REPLIES, WORKER_MD_BEFORE_DELTA, WORKER_MD_BEFORE_TESTS, WORKER_MD_BEFORE_ROW, WORKER_MD_BEFORE_CLOCK, WORKER_MD_BEFORE_LIVE, WORKER_MD_BEFORE_WAIT, WORKER_MD_BEFORE_ASK, WORKER_MD_BEFORE_OFTEN, WORKER_MD_BEFORE_SUGGEST, WORKER_MD_BEFORE_COMMAND, WORKER_MD_BEFORE_FEEDBACK, WORKER_MD_BEFORE_SUBAGENTS, WORKER_MD_BEFORE_LEFT, WORKER_MD_BEFORE_DETAILS, WORKER_MD_BEFORE_CUT, WORKER_MD_BEFORE_ESTIMATE, WORKER_MD_BEFORE_SUMMARY, WORKER_MD_BEFORE_GATE, WORKER_MD_BEFORE_TEMPLATES, WORKER_MD_BEFORE_NEWS, OLD_WORKER_READY, OLD_WORKER_MD, OLD_WORKER_MD.replace(OLD_WORKER_MD.split("\n")[0], OLD_WORKER_FIRST), OLD_WORKER_REVIEW)
+OLD_WORKERS = (WORKER_MD_BEFORE_REVIEWER_PROMPT, WORKER_MD_BEFORE_NOPROOF, WORKER_MD_BEFORE_NAME, WORKER_MD_BEFORE_STARTUP, WORKER_MD_BEFORE_TRUST,WORKER_MD_BEFORE_LIMIT_ROUNDS, WORKER_MD_BEFORE_TURN0, WORKER_MD_BEFORE_NOROUND, WORKER_MD_BEFORE_LIMIT, WORKER_MD_BEFORE_OPTIONS, WORKER_MD_BEFORE_REPLIES, WORKER_MD_BEFORE_DELTA, WORKER_MD_BEFORE_TESTS, WORKER_MD_BEFORE_ROW, WORKER_MD_BEFORE_CLOCK, WORKER_MD_BEFORE_LIVE, WORKER_MD_BEFORE_WAIT, WORKER_MD_BEFORE_ASK, WORKER_MD_BEFORE_OFTEN, WORKER_MD_BEFORE_SUGGEST, WORKER_MD_BEFORE_COMMAND, WORKER_MD_BEFORE_FEEDBACK, WORKER_MD_BEFORE_SUBAGENTS, WORKER_MD_BEFORE_LEFT, WORKER_MD_BEFORE_DETAILS, WORKER_MD_BEFORE_CUT, WORKER_MD_BEFORE_ESTIMATE, WORKER_MD_BEFORE_SUMMARY, WORKER_MD_BEFORE_GATE, WORKER_MD_BEFORE_TEMPLATES, WORKER_MD_BEFORE_NEWS, OLD_WORKER_READY, OLD_WORKER_MD, OLD_WORKER_MD.replace(OLD_WORKER_MD.split("\n")[0], OLD_WORKER_FIRST), OLD_WORKER_REVIEW)
 
 
 TEMPLATE_HEADS = {

@@ -767,9 +767,12 @@ def reviewer_command(who, model=None, effort=None, folder=None, fast=None):
         # take the prompt after it as a tool.
         # #1269: none of the person's MCP servers either: their tool lists can fill its context before it reads a file.
         a = ["claude", "--permission-mode", "dontAsk", "--tools=" + REVIEW_TOOLS, "--strict-mcp-config"]
-        # #1458: don't-ask mode refuses a Read outside its folder, and its instructions (the brief points it at
-        # templates/reviewer.md) are outside it. As one word, as --tools: --add-dir takes a list too.
-        a += ["--add-dir=" + TEMPLATES]
+        # Don't-ask mode refuses a Read outside the task's folder, so pass the reviewer's own instructions
+        # (templates/reviewer.md) as its appended system prompt instead of opening their folder with --add-dir:
+        # that popped up an interactive trust prompt and exposed the other handoff files in templates/.
+        review_md = os.path.join(TEMPLATES, "reviewer.md")
+        if os.path.isfile(review_md):
+            a += ["--append-system-prompt-file", review_md]
         a += ["--model", model] if model else []
         a += ["--effort", effort] if effort else []
         if fast is not None:

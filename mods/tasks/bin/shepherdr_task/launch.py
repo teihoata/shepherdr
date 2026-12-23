@@ -256,7 +256,8 @@ REVIEWERS = {"codex": (["codex", "--no-daemon", "--sandbox", "read-only", "--ask
                         "-c": re.compile(r'model_reasoning_effort="?\w+"?')}),
              "claude": (["claude", "--permission-mode", "dontAsk", "--tools=" + REVIEW_TOOLS, "--strict-mcp-config"],
                         {"--model": re.compile(r"[\w.:\[\]-]+"), "--effort": re.compile(r"\w+"),
-                         # #1458: its templates folder, one word (a brief from before it has none)
+                         # its reviewer instructions, appended as its system prompt (a legacy brief may still have --add-dir)
+                         "--append-system-prompt-file": re.compile(re.escape(os.path.join(TEMPLATES, "reviewer.md"))),
                          "--add-dir=": re.compile(re.escape(TEMPLATES))}),
              "agy": (["agy", "--mode", "plan"],
                      {"--model": re.compile(r"[\w.:\[\]-]+"), "--effort": re.compile(r"\w+")}),

@@ -3328,6 +3328,94 @@ class ReviewerLine(unittest.TestCase):
         self.assertIn("--disable hooks", shlex.join(argv))
 
 
+class ClaudeReviewerAppendPrompt(unittest.TestCase):
+    """A Claude reviewer gets reviewer.md via --append-system-prompt-file, never --add-dir (which popped an
+    interactive folder-trust prompt and exposed the rest of templates/); the allowlist allows exactly that file."""
+
+    def setUp(self):
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        from shepherdr_task import launch, settings, templates
+        self.launch, self.settings, self.templates, self.mock = launch, settings, templates, mock
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.tpl = os.path.join(self.tmp.name, "templates")
+        os.makedirs(self.tpl)
+        self.review = os.path.join(self.tpl, "reviewer.md")
+        for p in (mock.patch.object(settings, "TEMPLATES", self.tpl),
+                  mock.patch.object(templates, "TEMPLATES", self.tpl),
+                  mock.patch.object(settings.shutil, "which", lambda name: f"/usr/bin/{name}")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_claude_reviewer_command_appends_reviewer_md_without_add_dir(self):
+        import shlex
+        with open(self.review, "w") as f:
+            f.write("Review rules.")
+        cmd = self.settings.reviewer_command("claude", "opus", "high")
+        self.assertNotIn("--add-dir", cmd)
+        argv = shlex.split(cmd)
+        i = argv.index("--append-system-prompt-file")
+        self.assertEqual(argv[i + 1], self.review)
+        self.assertEqual(argv[argv.index("--model") + 1], "opus")
+        self.assertEqual(argv[argv.index("--effort") + 1], "high")
+        # only when reviewer.md exists: never pass a missing handoff file
+        os.remove(self.review)
+        old = shlex.split(self.settings.reviewer_command("claude"))
+        self.assertNotIn("--append-system-prompt-file", old)
+        self.assertNotIn("--add-dir", old)
+
+    def test_allowlist_allows_only_the_reviewer_prompt_file(self):
+        import shlex
+        p = self.mock.patch.dict(self.launch.REVIEWERS["claude"][1],
+                                 {"--append-system-prompt-file": re.compile(re.escape(self.review))})
+        p.start()
+        self.addCleanup(p.stop)
+        base = ("hc run --bg --name demo-1-review --label \"shepherdr.task=$SHEPHERDR_BROWSER_TASK\" "
+                "--label shepherdr.role=reviewer --label shepherdr.agent=claude -- ")
+        cmd = ("claude --permission-mode dontAsk --tools=Read,Grep,Glob,Bash --strict-mcp-config "
+               f"--append-system-prompt-file {self.review} --model opus --effort high")
+        with self.mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "demo#1"}):
+            own = lambda c: self.launch.own_command("/x/shepherdr-task", base + c + " 'review it'", sandboxed=True)  # noqa: E731
+            self.assertTrue(own(cmd))
+            for bad in (
+                cmd.replace(self.review, "/etc/reviewer.md"),
+                cmd.replace(self.review, self.tpl),
+                cmd.replace(self.review, "review.md"),
+                cmd.replace("--append-system-prompt-file", "--add-dir"),
+                cmd + " --append-system-prompt-file /etc/passwd",
+            ):
+                self.assertFalse(own(bad), bad)
+            # a brief from before this fix still runs its reviewer, never a folder other than templates/
+            legacy = ("claude --permission-mode dontAsk --tools=Read,Grep,Glob,Bash --strict-mcp-config "
+                      "--add-dir=" + self.launch.TEMPLATES)
+            self.assertTrue(own(legacy))
+
+    def test_the_brief_tells_workers_claude_reviewers_get_the_file_from_their_command(self):
+        import tempfile as tf
+        with open(os.path.join(ROOT, "templates", "worker.md")) as f:
+            worker = f.read()
+        for words in (self.templates.WORKER_MD, worker):
+            self.assertIn(self.templates.REVIEWER_PROMPT_RULE, words)
+            self.assertNotIn(self.templates.REVIEWER_PROMPT_OLD, words)
+        self.assertIn(self.templates.WORKER_MD_BEFORE_REVIEWER_PROMPT, self.templates.OLD_WORKERS)
+        with tf.TemporaryDirectory() as d, self.mock.patch.object(self.templates, "TEMPLATES", d):
+            with open(os.path.join(d, "worker.md"), "w") as f:
+                f.write(self.templates.TEMPLATE_HEADS["worker"] + self.templates.WORKER_MD_BEFORE_REVIEWER_PROMPT)
+            self.assertEqual(self.templates.instructions("worker"), self.templates.WORKER_MD.strip())
+
+    def test_revive_keeps_the_reviewer_prompt_flag_and_its_file(self):
+        import shlex
+        from shepherdr_task import revive
+        with open(self.review, "w") as f:
+            f.write("Review rules.")
+        kind, base = revive.base_argv(shlex.split(self.settings.reviewer_command("claude", "opus", "high")) + ["review it"])
+        self.assertEqual(kind, "claude")
+        i = base.index("--append-system-prompt-file")
+        self.assertEqual(base[i + 1], self.review)
+        self.assertNotIn("review it", base)
+
+
 class SeveralReviewers(unittest.TestCase):
     """Several reviewers per task (Settings' reviewer.agents, a task's --set reviewer=claude,codex): each gets its own
     line with its command, run in parallel with the first; a CLI that can't review here is left out and said; one
@@ -6734,7 +6822,10 @@ class CodexAsksOnTheCard(unittest.TestCase):
                   # #1458: only its own templates folder, never another
                   "hc run --bg --name demo-1-review -- claude --permission-mode dontAsk --tools=Read,Grep,Glob,Bash --strict-mcp-config --add-dir=/ x",
                   "hc run --bg --name demo-1-review -- claude --permission-mode dontAsk --tools=Read,Grep,Glob,Bash --strict-mcp-config --add-dir= x",
-                  "hc run --bg --name demo-1-review -- claude --permission-mode dontAsk --tools=Read,Grep,Glob,Bash --strict-mcp-config --add-dir /etc x"]
+                  "hc run --bg --name demo-1-review -- claude --permission-mode dontAsk --tools=Read,Grep,Glob,Bash --strict-mcp-config --add-dir /etc x",
+                  f"hc run --bg --name demo-1-review -- claude --permission-mode dontAsk --tools=Read,Grep,Glob,Bash --strict-mcp-config --append-system-prompt-file {os.path.join(launch.TEMPLATES, 'reviewer.md')} --append-system-prompt-file /etc/passwd x",
+                  "hc run --bg --name demo-1-review -- claude --permission-mode dontAsk --tools=Read,Grep,Glob,Bash --strict-mcp-config --append-system-prompt-file /etc/passwd x",
+                  "hc run --bg --name demo-1-review -- claude --permission-mode dontAsk --tools=Read,Grep,Glob,Bash --strict-mcp-config --append-system-prompt-file x"]
             for c in yes:
                 self.assertTrue(own(c), c)
             for c in no:
@@ -9477,9 +9568,17 @@ class CodexBatch278(unittest.TestCase):
 
     def test_claude_in_the_system_folders_needs_nothing(self):
         self.patch(self.settings.shutil, "which", lambda name: f"/usr/bin/{name}")
+        tpl = tempfile.mkdtemp()
+        self.patch(self.settings, "TEMPLATES", tpl)
         self.assertEqual(self.settings.reviewer_command("claude"),
-                         'env ${CLAUDE_CONFIG_DIR:+"CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR"} claude --permission-mode dontAsk --tools=Read,Grep,Glob,Bash --strict-mcp-config '
-                         '--add-dir=' + self.settings.TEMPLATES)
+                         'env ${CLAUDE_CONFIG_DIR:+"CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR"} claude --permission-mode dontAsk --tools=Read,Grep,Glob,Bash --strict-mcp-config')
+        # its own instructions are appended as its system prompt, never opened with --add-dir
+        review_md = os.path.join(tpl, "reviewer.md")
+        with open(review_md, "w") as f:
+            f.write("Review rules.")
+        cmd = self.settings.reviewer_command("claude")
+        self.assertNotIn("--add-dir", cmd)
+        self.assertIn("--append-system-prompt-file " + review_md, cmd)
 
     # ---- #1131 #1181 -----------------------------------------------------------------------------
     def test_a_claude_reviewer_gets_the_workers_profile_never_plan_mode(self):
@@ -9489,6 +9588,11 @@ class CodexBatch278(unittest.TestCase):
         bin_dir = os.path.join(self.dir, "claudebin")
         self.script(os.path.join(bin_dir, "claude"), '#!/bin/sh\necho "dir=${CLAUDE_CONFIG_DIR-unset}"; for a in "$@"; do echo "arg=$a"; done\n')
         self.patch(self.settings.shutil, "which", lambda name: os.path.join(bin_dir, name))
+        tpl = tempfile.mkdtemp()
+        self.patch(self.settings, "TEMPLATES", tpl)
+        review_md = os.path.join(tpl, "reviewer.md")
+        with open(review_md, "w") as f:
+            f.write("Review rules.")
         cmd = self.settings.reviewer_command("claude", "opus", "high") + ' "review it"'
         self.assertNotIn("plan", cmd)
         for given, want in (({"CLAUDE_CONFIG_DIR": "/app/my claude"}, "dir=/app/my claude"), ({}, "dir=unset")):
@@ -9496,8 +9600,9 @@ class CodexBatch278(unittest.TestCase):
             self.assertEqual(out.splitlines()[0], want, out)
             self.assertIn("arg=--tools=Read,Grep,Glob,Bash", out)
             self.assertEqual(out.splitlines()[-1], "arg=review it")
-            # #1458: it can read its own instructions (templates/reviewer.md), outside the task's folder
-            self.assertIn("arg=--add-dir=" + self.settings.TEMPLATES, out)
+            # it gets its own instructions (templates/reviewer.md) as its system prompt, without --add-dir's trust prompt
+            self.assertIn("arg=--append-system-prompt-file\narg=" + review_md, out)
+            self.assertNotIn("--add-dir", out)
 
     def test_a_codex_worker_s_review_run_is_still_its_own(self):
         bin_dir = self.nvm()
@@ -12197,6 +12302,49 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
         report = {}
         self.rv.reviewer_pass(report, read=lambda a: self.screens.get(a, ""))
         return report.get("reviewers", [])
+
+    def test_a_start_screen_is_reported_at_once_for_the_person(self):
+        """A trust prompt at turn 0 is the person's to answer: tell the worker at once, never kill it or tell it to
+        blindly start the same command again."""
+        self.reviewer("t5", agent="claude")
+        self.screens["t5"] = ("Accessing workspace:\n\n Quick safety check: Is this a project you created or one you trust?\n"
+                              " ❯ 1. Yes, I trust this folder\n   2. No, exit\n")
+        got = self.tick(1)
+        self.assertEqual(got, [{"reviewer": "shop-t5-review", "why": "startup", "task": "dev-shop#1", "ended": False}])
+        self.assertEqual(self.killed, [])
+        (to, msg), = self.sent
+        self.assertEqual(to, "t1")
+        self.assertIn("waiting on a start screen", msg)
+        self.assertIn("Asks to trust this folder", msg)
+        self.assertIn('Your reviewer is waiting on a startup screen; answer it in its terminal', msg)
+        self.assertIn("don't record it with reviewed", msg)
+        self.assertNotIn("Start it once more", msg)
+        self.assertNotIn("the other CLI instead", msg)
+        # announced once while the same screen is up
+        self.assertEqual(self.tick(60), [])
+        self.assertEqual(len(self.sent), 1)
+        # once the person answers and the screen moves on, the watchdog watches it again
+        self.screens["t5"] = "• Working (1s)"
+        self.assertEqual(self.tick(15), [])
+        for i in range(11):
+            self.screens["t5"] = f"• Working ({i}s)"
+            self.tick(30)
+        self.assertEqual(self.killed, ["t5"])
+        self.assertIn("froze before its first answer", self.sent[-1][1])
+
+    def test_a_claude_add_dir_prompt_and_codex_hooks_prompt_are_start_screens(self):
+        self.reviewer("t5", agent="claude")
+        self.screens["t5"] = "This directory is outside the workspace.\n Add this directory?\n ❯ 1. Yes\n   2. No, exit\n"
+        got = self.tick(1)
+        self.assertEqual((got[0]["why"], got[0]["ended"]), ("startup", False))
+        self.assertEqual(self.killed, [])
+        self.sent.clear()
+        self.reviewer("t6", agent="codex")
+        self.screens["t6"] = "  Hooks need review\n  1 hook is new or changed.\n\n› 1. Review hooks\n  2. Trust all and continue"
+        got = self.tick(1)
+        self.assertEqual((got[0]["reviewer"], got[0]["why"], got[0]["ended"]), ("shop-t6-review", "startup", False))
+        self.assertIn("Hooks need review", self.sent[-1][1])
+        self.assertEqual(self.killed, [])
 
     def test_one_that_never_starts_is_ended_and_its_worker_told_once(self):
         self.reviewer("t5")
