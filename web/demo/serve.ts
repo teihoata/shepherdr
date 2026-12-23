@@ -50,6 +50,55 @@ const each = (f: (snap: Snapshot) => void) => { for (const s of Object.values(st
 const taskOf = (id: string) => state.normal.tasks.find((t) => t.id === id || `${t.id}/worker` === id)
 const patchTask = (id: string, p: Partial<Task>) => each((snap) => { snap.tasks = snap.tasks.map((t) => (t.id === id ? { ...t, ...p } : t)) })
 const uploaded = new Map<string, File>()
+// Stand-in files for the viewer (chat attachments and Files): Markdown, a real PDF, CSV, a sandboxed page, and one
+// path that isn't there so the error state can be seen.
+const pdfText = ['Supplier quotes - November', 'Brightpack: EUR 2.40 per unit, ships in 6 weeks', 'Norbox: EUR 2.75 per unit, ships in 1 week', '500 units: Brightpack EUR 1200, Norbox EUR 1375']
+function samplePdf(): Uint8Array {
+  const content = ['BT', '/F1 18 Tf', '72 742 Td', `(${pdfText[0]}) Tj`, '/F1 12 Tf', '0 -28 Td', ...pdfText.slice(1).flatMap((line) => [`(${line}) Tj`, '0 -20 Td']), 'ET'].join('\n')
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Title (Supplier quotes - November) /Producer (Shepherdr demo) >>',
+  ]
+  let pdf = '%PDF-1.4\n'
+  const offsets = [0]
+  objs.forEach((body, i) => {
+    offsets.push(pdf.length)
+    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`
+  })
+  const xref = pdf.length
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`
+  for (let i = 1; i <= objs.length; i++) pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`
+  pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info 6 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return new TextEncoder().encode(pdf)
+}
+const samples: Record<string, { type: string; body: () => string | Uint8Array }> = {
+  'supplier-quotes-november.md': {
+    type: 'text/markdown; charset=utf-8',
+    body: () => `# Supplier quotes · November\n\nTwo suppliers answered the request for 500 units.\n\n## What we compared\n\n- **Brightpack**: €2.40 per unit, ships in six weeks\n- **Norbox**: €2.75 per unit, ships in one week\n\n| Supplier | Unit price | Lead time | Total (500) |\n| --- | --- | --- | --- |\n| Brightpack | €2.40 | 6 weeks | €1,200 |\n| Norbox | €2.75 | 1 week | €1,375 |\n\n> Brightpack is cheapest per unit; Norbox is faster.\n\n\`\`\`text\nBrightpack 1200 EUR\nNorbox     1375 EUR\n\`\`\`\n`,
+  },
+  'supplier-quotes-november.pdf': { type: 'application/pdf', body: samplePdf },
+  'quotes-compare.csv': {
+    type: 'text/csv; charset=utf-8',
+    body: () => `supplier,unit_price,currency,lead_time_weeks,total_500,notes\nBrightpack,2.40,EUR,6,1200,Cheapest per unit\nNorbox,2.75,EUR,1,1375,Ships within a week\nCrateCo,2.60,EUR,3,1300,Minimum order 1000 units\n`,
+  },
+  'supplier-notes.html': {
+    type: 'text/html; charset=utf-8',
+    body: () => `<!doctype html><meta charset="utf-8"><style>body{margin:0;padding:24px;font:15px/1.5 system-ui,sans-serif;color:#1f2937;background:#fff}main{max-width:620px;margin:0 auto}h1{margin:0 0 8px;font-size:22px}p{margin:8px 0;color:#4b5563}code{background:#f3f4f6;padding:1px 5px;border-radius:4px}</style><main><h1>Supplier notes</h1><p>This HTML file opens inside the app's file viewer.</p><p id="s">Scripts are blocked.</p><p>Quotes are in <code>quotes-compare.csv</code>.</p></main><script>document.getElementById('s').textContent='Scripts ran'</script>`,
+  },
+}
+function demoFile(name: string): Response | null {
+  const key = name.split('/').pop() ?? ''
+  const f = samples[key]
+  if (!f) return null
+  const body = f.body()
+  return new Response(typeof body === 'string' ? body : body, {
+    headers: { 'content-type': f.type, 'cache-control': 'no-store', 'content-security-policy': "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'" },
+  })
+}
 const say = (key: string, m: Partial<Message>) => { (chats[key] ??= { key, messages: [], cli: 'claude', top: true }).messages.push({ id: `n${++n}`, who: 'agent', at: Date.now(), ...m } as Message); pushChat(key) }
 
 const analytics = { on: true, noted: false }
@@ -353,8 +402,44 @@ Bun.serve<Sock['data'], never>({
       if (f) uploaded.set(`/tmp/demo/${++n}-${name}`, f)
       return Response.json({ path: `/tmp/demo/${n}-${name}`, name })
     }
-    // a file you sent, at its own address (only what was sent to this demo)
-    if (path === '/api/file' && uploaded.has(url.searchParams.get('path') ?? '')) return new Response(uploaded.get(url.searchParams.get('path')!)!)
+    // a file from a chat or the Files pane: an uploaded one, a demo sample, or a readable 404
+    if (path === '/api/file') {
+      const want = url.searchParams.get('path') ?? ''
+      const up = uploaded.get(want)
+      if (up) return new Response(up)
+      const sample = demoFile(want)
+      if (sample) return sample
+      return Response.json({ error: 'not found' }, { status: 404 })
+    }
+    // Files: the demo folder, so both the chat viewer and the Files pane can be tried
+    if (path === '/api/files') {
+      const what = url.searchParams.get('what') ?? ''
+      const rel = url.searchParams.get('path') ?? ''
+      if (what === 'ls') {
+        if (rel !== '') return Response.json({ entries: [] })
+        return Response.json({
+          entries: [
+            { name: 'quotes-compare.csv', kind: 'file', size: 196 },
+            { name: 'supplier-quotes-november.md', kind: 'file', size: 438 },
+            { name: 'supplier-quotes-november.pdf', kind: 'file', size: 943 },
+            { name: 'supplier-notes.html', kind: 'file', size: 525 },
+            { name: 'missing-report.pdf', kind: 'file', size: 18_000 },
+          ],
+        })
+      }
+      if (what === 'file') {
+        const sample = demoFile(rel)
+        return sample ?? Response.json({ error: "It isn't there any more." }, { status: 404 })
+      }
+      if (what === 'read') {
+        const f = samples[rel.split('/').pop() ?? '']
+        if (!f || f.type === 'application/pdf') return Response.json({ size: 18_000, binary: true })
+        const body = f.body()
+        const text = typeof body === 'string' ? body : new TextDecoder().decode(body)
+        return Response.json({ size: text.length, text })
+      }
+      return Response.json({ error: 'Ask for ls, read or file.' }, { status: 400 })
+    }
     const m = /^\/api\/artifacts\/([^/]+)\/(page|thumb)/.exec(path)
     // a picture beside a page's index.html
     const pic = /^\/api\/artifacts\/[^/]+\/page\/pic(\d)\.jpg$/.exec(path)

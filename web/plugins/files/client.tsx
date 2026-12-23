@@ -1,13 +1,15 @@
 // Files (off by default; Settings › Plugins): the shown space's folder as a tree, like an editor's file explorer, on
-// the machine the space lives on. Open folders, see a file (text and pictures), drop files from the computer on a
-// folder to put them there, drag a file or folder onto another folder to move it, and Download from a right click
-// (a long press on a phone): a file as it is, a folder as a zip. Only inside the space's folder (service/files.ts).
+// the machine the space lives on. Open folders, open a file in the app's viewer (documents, text and pictures), drop
+// files from the computer on a folder to put them there, drag a file or folder onto another folder to move it, and
+// Download from a right click (a long press on a phone): a file as it is, a folder as a zip. Only inside the space's
+// folder (service/files.ts).
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { PaneFrame } from '@client/App.tsx'
 import { definePlugin, dismissNotice, notice, setUI, togglePane, useSnap, useUI } from '@client/kernel.ts'
 import { confirm, openMenu } from '@client/overlay.tsx'
-import { Btn, cx, Empty, Hd, I, IB } from '@client/ui.tsx'
+import { cx, Empty, Hd, I, IB } from '@client/ui.tsx'
 import type { MenuRow } from '@client/kernel.ts'
+import { openFileViewer } from '@plugins/chat/thumbs.tsx'
 import { folderOf, isEverything, spaceLabel } from '@shared/view.ts'
 import { IMAGE, join, parentOf, sizeWords } from './paths.ts'
 import './files.css'
@@ -19,7 +21,6 @@ type Dir = { entries?: Entry[]; more?: boolean; error?: string }
 
 const dirs = new Map<string, Dir>()
 const opened = new Map<string, Set<string>>()
-const viewing = new Map<string, string | null>()
 let ver = 0
 const subs = new Set<() => void>()
 const emit = () => { ver++; for (const f of subs) f() }
@@ -28,6 +29,12 @@ const k = (space: string, path: string) => `${space}\0${path}`
 const openOf = (space: string) => { let s = opened.get(space); if (!s) opened.set(space, (s = new Set())); return s }
 
 const q = (space: string, what: string, path: string) => `api/files?space=${encodeURIComponent(space)}&what=${what}&path=${encodeURIComponent(path)}`
+
+/** open a file from the space's folder in the app's file viewer (the same modal as chat attachments) */
+function openFile(space: string, path: string, size?: number) {
+  openFileViewer({ name: path.split('/').pop() || 'file', url: q(space, 'file', path), headers: { 'x-shepherdr': '1' }, size })
+}
+
 async function ask<T>(url: string, init?: RequestInit): Promise<T & { error?: string }> {
   const r = await fetch(url, { ...init, headers: { 'x-shepherdr': '1', ...(init?.headers ?? {}) } }).catch(() => null)
   if (!r) return { error: "Shepherdr can't be reached." } as T & { error?: string }
@@ -104,7 +111,6 @@ async function move(space: string, from: string, to: string) {
     // a folder moved: what was open under it opens at its new place
     const s = openOf(space)
     for (const p of [...s]) if (p === from || p.startsWith(from + '/')) { s.delete(p); s.add(join(to, p.slice(parentOf(from).length).replace(/^\//, ''))) }
-    if (viewing.get(space) === from) viewing.set(space, join(to, from.split('/').pop()!))
   }
   reload(space, parentOf(from))
   reload(space, to)
@@ -160,7 +166,7 @@ function menu(anchor: Element, space: string, path: string, e: Entry | null) {
         { icon: 'reload', label: 'Refresh', line: true, run: () => reload(space, path) },
       ]
     : [
-        { icon: 'doc', label: 'Open', run: () => { viewing.set(space, path); emit() } },
+        { icon: 'doc', label: 'Open', run: () => openFile(space, path, e?.size) },
         { icon: 'download', label: 'Download', run: () => void download(space, path, false) },
       ]
   openMenu(anchor, rows, { label: path || 'Space folder' })
@@ -196,11 +202,10 @@ function Row({ space, path, e, depth, target, setTarget }: { space: string; path
     <>
       <button
         type="button"
-        className={cx('row', 'ft', target === into && dir && 'drop', e.kind === 'link' && 'off', viewing.get(space) === path && 'on')}
+        className={cx('row', 'ft', target === into && dir && 'drop', e.kind === 'link' && 'off')}
         style={{ paddingLeft: 8 + depth * 14 }}
         role="treeitem"
         aria-expanded={dir ? open : undefined}
-        aria-current={viewing.get(space) === path ? 'true' : undefined}
         draggable={!phone && e.kind !== 'link'}
         onDragStart={(ev) => { dragging = path; ev.dataTransfer.setData(MOVING, path); ev.dataTransfer.effectAllowed = 'move' }}
         onDragEnd={() => { dragging = null; setTarget(null) }}
@@ -214,7 +219,7 @@ function Row({ space, path, e, depth, target, setTarget }: { space: string; path
         onDrop={(ev) => drop(ev, space, into, setTarget)}
         onClick={() => {
           if (dir) toggle(space, path)
-          else if (e.kind === 'file') { viewing.set(space, path); emit() }
+          else if (e.kind === 'file') openFile(space, path, e.size)
           else notice('That link leads out of the space folder.', { tone: 'error' })
         }}
         {...hold}
@@ -256,35 +261,6 @@ function Level({ space, path, depth, target, setTarget }: { space: string; path:
   )
 }
 
-/* ---------- one file, read ---------- */
-
-function Viewer({ space, path }: { space: string; path: string }) {
-  const [f, setF] = useState<{ path: string; size?: number; text?: string; binary?: boolean; cut?: boolean; error?: string } | null>(null)
-  useEffect(() => {
-    let live = true
-    setF(null)
-    if (IMAGE.test(path)) return
-    void ask<{ size: number; text?: string; binary?: boolean; cut?: boolean }>(q(space, 'read', path)).then((r) => live && setF({ path, ...r }))
-    return () => { live = false }
-  }, [space, path])
-  if (IMAGE.test(path)) return <div className="ftimg"><img src={q(space, 'file', path)} alt={path.split('/').pop()} /></div>
-  if (!f || f.path !== path) return <Empty>Opening…</Empty>
-  if (f.error) return <Empty>{f.error}</Empty>
-  if (f.binary)
-    return (
-      <Empty>
-        This file can’t be shown here ({sizeWords(f.size ?? 0)}).{' '}
-        <Btn small onClick={() => void download(space, path, false)}>Download</Btn>
-      </Empty>
-    )
-  return (
-    <>
-      {f.cut && <div className="ftnote">Only the first 400 KB of {sizeWords(f.size ?? 0)} is shown. Download it for the rest.</div>}
-      <pre className="ftext">{f.text}</pre>
-    </>
-  )
-}
-
 /* ---------- the pane ---------- */
 
 function FilesPane() {
@@ -302,21 +278,6 @@ function FilesPane() {
     return (
       <PaneFrame head={(sc) => <Hd title="Files" pad={ui.phone ? 12 : 4} scrolled={sc}>{close}</Hd>}>
         <Empty>Pick a space to see its folder.</Empty>
-      </PaneFrame>
-    )
-  const open = viewing.get(space) ?? null
-  if (open)
-    return (
-      <PaneFrame
-        scrollKey={`files:${space}:${open}`}
-        head={(sc) => (
-          <Hd back={{ label: 'All files', run: () => { viewing.set(space, null); emit() } }} title={open.split('/').pop()} sub={parentOf(open) || undefined} scrolled={sc}>
-            <IB icon="download" label="Download" onClick={() => void download(space, open, false)} />
-            {close}
-          </Hd>
-        )}
-      >
-        <Viewer space={space} path={open} />
       </PaneFrame>
     )
   return (
