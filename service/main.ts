@@ -45,7 +45,7 @@ import { terminalBridge } from "./terminal.ts";
 import { worktree } from "./worktree.ts";
 import * as files from "./files.ts";
 import * as SPm from "../core/spaces.js";
-import { createScreens, SCREEN_PASSWORD } from "./screens.ts";
+import { createScreens, SCREEN_PASSWORD, type Who } from "./screens.ts";
 import { voiceCall, callToResume, callsOn, handOff, type ChatView } from "./voice.ts";
 import type { HearIO } from "./voice-hear.ts";
 import type { VoiceIO } from "./voice-tools.ts";
@@ -467,22 +467,25 @@ function shellAt(key: string): ShellAt | null {
 }
 /** Screens (service/screens.ts): each chat's and task's browser tab and desktop, to watch and take over. A key names
  *  whose: "chat:<space id>", "task:<task id>", "machine:<key>". */
+const screenWho = (key: string): Who | null => {
+  const bare = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+  if (key.startsWith("task:")) {
+    const id = key.slice(5), r = (model.rows as any[]).find((x) => (x.machine ? `${x.machine}:${x.ref}` : x.ref) === id);
+    if (!r) return null;
+    const sp = r.space ?? (model.spaces as any[]).find((x) => (x.machine ?? null) === (r.machine ?? null) && x.folder === r.folder)?.id ?? "";
+    const k: any = r.worker ? hub.terminals.get(r.worker) : null, st = typeof k?.status === "object" ? k.status : null;
+    return { task: `${r.slug}#${r.id}`, space: bare(String(sp)), machine: r.machine ?? null, address: r.worker ?? null, title: r.title, auth: st?.state === "blocked" && (st?.kind ?? k?.report?.kind) === "auth",
+      latest: !r.machine && r.worker ? live.chats?.latest(r.worker) : undefined };
+  }
+  if (key.startsWith("chat:")) {
+    const s = (model.spaces as any[]).find((x) => x.id === key.slice(5));
+    return s ? { space: bare(String(s.id)), machine: s.machine ?? null, address: s.assistant ?? null, title: s.name,
+      latest: !s.machine && s.assistant ? live.chats?.latest(s.assistant) : undefined } : null;
+  }
+  return null;
+};
 const screens = createScreens({
-  who(key) {
-    const bare = (id: string) => id.slice(id.lastIndexOf("/") + 1);
-    if (key.startsWith("task:")) {
-      const id = key.slice(5), r = (model.rows as any[]).find((x) => (x.machine ? `${x.machine}:${x.ref}` : x.ref) === id);
-      if (!r) return null;
-      const sp = r.space ?? (model.spaces as any[]).find((x) => (x.machine ?? null) === (r.machine ?? null) && x.folder === r.folder)?.id ?? "";
-      const k: any = r.worker ? hub.terminals.get(r.worker) : null, st = typeof k?.status === "object" ? k.status : null;
-      return { task: `${r.slug}#${r.id}`, space: bare(String(sp)), machine: r.machine ?? null, address: r.worker ?? null, title: r.title, auth: st?.state === "blocked" && (st?.kind ?? k?.report?.kind) === "auth" };
-    }
-    if (key.startsWith("chat:")) {
-      const s = (model.spaces as any[]).find((x) => x.id === key.slice(5));
-      return s ? { space: bare(String(s.id)), machine: s.machine ?? null, address: s.assistant ?? null, title: s.name } : null;
-    }
-    return null;
-  },
+  who: screenWho,
   keyOf(who) {
     if (who.startsWith("chat:")) { const s = (model.spaces as any[]).find((x) => !x.machine && String(x.id) === who.slice(5)); return s ? `chat:${s.id}` : null; }
     const r = (model.rows as any[]).find((x) => !x.machine && `${x.slug}#${x.id}` === who);
@@ -491,6 +494,8 @@ const screens = createScreens({
   machine: me?.host ?? "this machine",
   send: (m) => void hub.send(m.address, m.text).catch(() => null),
   changed: () => model.rebuild(),
+  // a plain-text ask for hands reads the agent's latest message: keep chats whose screens are open read even with no page on them
+  seen: (keys) => live.chats?.keep(keys.map((k) => screenWho(k)).filter((w): w is Who => !!w && !w.machine && !!w.address).map((w) => w.address!)),
   // a Mac's Screen Sharing password: the secret SCREEN_SHARING_PASSWORD (Settings › Secrets), as shepherdr-desktop's doctor names it
   password: () => secretValue(SCREEN_PASSWORD, hub),
   machines: async () => ((await hub.call<{ machines: any[] }>("machine.list", {}, 8000)).machines ?? []).map((m) => ({ name: String(m.name), target: String(m.target ?? ""), via: !!m.via, state: String(m.state ?? "") })),
