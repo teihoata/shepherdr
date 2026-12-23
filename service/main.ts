@@ -38,7 +38,7 @@ import { act, findMachines, hc as hcRun } from "./actions.ts";
 import { analyticsAction, howOf, noteVersion, record as note } from "./analytics.ts";
 import { AgentWatch } from "./watch.ts";
 import { Compat, activity, newsKey, placeKey } from "./compat.ts";
-import { SAFE, served as fileResponse, smaller } from "./media.ts";
+import { SAFE, fileHead, served as fileResponse, smaller } from "./media.ts";
 import { Asks } from "./asks.ts";
 import { Jobs } from "./jobs.ts";
 import { terminalBridge } from "./terminal.ts";
@@ -1061,8 +1061,8 @@ const server = Bun.serve<{ who: string }>({
       const addr = compat.addrOf(key) ?? "", on = !upload && addr.includes("/") ? addr.split("/")[0] : null;
       // (another machine's agent may name one in its home: ~/…, read there)
       if (!at || !(at.startsWith("/") || (on && at.startsWith("~/"))) || at.includes("/../") || (!on && !existsSync(at))) return json({ error: "not found" }, 404);
-      const named: Record<string, string> = url.searchParams.get("download") ? { "content-disposition": `attachment; filename="${at.split("/").pop()!.replace(/"/g, "")}"` } : {};
-      const range = req.headers.get("range"), type = Bun.file(at).type || "application/octet-stream";
+      const { type, headers: named } = fileHead(at, url.searchParams.get("download"));
+      const range = req.headers.get("range");
       if (on) {
         // a chat on another machine (one this machine serves the web app for): read there in chunks, streaming only
         // the Range part a player asks for; a machine asleep or unreachable is a plain 503, never a broken download
