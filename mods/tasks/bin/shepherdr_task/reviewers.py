@@ -8,7 +8,7 @@ import re
 import shutil
 
 from .base import hc_json, now, run, STORE
-from .agents import error_words, parent_of, status_word
+from .agents import error_words, parent_of, startup_reason, status_word
 from .settings import reviewer_command
 
 STATE = os.path.join(STORE, ".reviewers.json")
@@ -58,13 +58,38 @@ def _save(d):
     os.replace(tmp, STATE)
 
 
+def reviewer_cli(k):
+    """The reviewer CLI its labels or agent name say it runs."""
+    return (k.get("labels") or {}).get("shepherdr.agent") or ("codex" if "codex" in str(k.get("agent") or "") else "claude")
+
+
+# A trust/start prompt beyond the CLIs' own startup screens (agents.startup_reason): Claude Code's
+# add-dir and CLAUDE.md import prompts, and generic folder-trust wording when a menu is on screen.
+TRUST_SCREEN = re.compile(r"Add this directory|Allow external CLAUDE\.md imports|trust this folder|trust this directory", re.I)
+MENU_ROW = re.compile(r"(?im)^\s*(?:[❯>›]\s*)?(?:\d+\.\s*)?(?:Yes|No|Add|Trust|Cancel|Continue|Exit)\b")
+
+
+def start_screen(k, text):
+    """Why a reviewer's screen is waiting on the person's answer to a trust or start prompt, else None."""
+    reason = startup_reason(reviewer_cli(k), text)
+    if reason:
+        return reason
+    words = " ".join(text.split())
+    if TRUST_SCREEN.search(words) and MENU_ROW.search(text):
+        return "Asks to trust this folder"
+    return None
+
+
 def verdict(k, seen, at, text):
-    """Why reviewer k (its hc get) failed, or None while it looks fine. seen: what this pass kept of it ({since,
-    screen}), updated in place. at: now (ms). text: its screen (None: unreadable)."""
+    """Why reviewer k (its hc get) failed or waits, or None while it looks fine. seen: what this pass kept of it
+    ({since, screen}), updated in place. at: now (ms). text: its screen (None: unreadable)."""
     if status_word(k) == "error":
         return "error", error_words([k])
     if (k.get("turn") or 0) > 0 or text is None:
         return None
+    startup = start_screen(k, text)
+    if startup:
+        return "startup", startup
     born = k.get("created_ms") or seen.setdefault("born", at)
     if not text.strip():
         return ("blank", None) if at - born >= BLANK_MS else None
@@ -77,7 +102,7 @@ def verdict(k, seen, at, text):
 
 def other_cli(k):
     """The other reviewer CLI's command, as a brief's Reviewer line gives it, when that CLI is here; else None."""
-    who = (k.get("labels") or {}).get("shepherdr.agent") or ("codex" if "codex" in str(k.get("agent") or "") else "claude")
+    who = reviewer_cli(k)
     other = "claude" if who == "codex" else "codex"
     if not shutil.which(other):
         return None, who
@@ -87,6 +112,13 @@ def other_cli(k):
 def message(k, why, words, ended):
     """What its worker hears: why, that it is no round, and what to do next."""
     name = k.get("name") or k["address"]
+    if why == "startup":
+        return " ".join([
+            f"Herdr: your reviewer {name} is waiting on a start screen ({words}) before its first turn.",
+            "It hasn't reviewed anything yet: don't record it with reviewed.",
+            'Tell the person "Your reviewer is waiting on a startup screen; answer it in its terminal", then wait again.',
+            "Don't answer it yourself and don't start the same command again blindly.",
+        ])
     if why == "error":
         head = f'Herdr: your reviewer {name} ended in an error before its findings ("{words}").'
     elif why == "blank":
@@ -121,14 +153,20 @@ def reviewer_pass(report, read=screen_text):
     for row in live:
         k = hc_json("get", row["address"]) or row
         seen = keep[row["address"]] = dict(state.get(row["address"]) or {})
-        if seen.get("told"):
+        if seen.get("told") and seen.get("told") != "startup":
             continue
-        v = verdict(k, seen, at, read(row["address"]))
+        text = read(row["address"])
+        v = verdict(k, seen, at, text)
         if not v:
+            # Once a reviewer waiting on a start screen moves past it, watch it again (not on a failed read).
+            if seen.get("told") == "startup" and text is not None:
+                seen.pop("told", None)
             continue
         why, words = v
+        if why == "startup" and seen.get("told") == "startup":
+            continue
         ended = False
-        if why != "error":
+        if why in ("blank", "frozen"):
             from .tick import quiet_hc
             ended = quiet_hc("kill", k).returncode == 0
         parent = parent_of(k)

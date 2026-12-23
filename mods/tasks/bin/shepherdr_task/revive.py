@@ -25,7 +25,8 @@ from .settings import ASSISTANT_TEMPLATES
 LABEL = "shepherdr.resume"
 # Flags whose next word is their value (core/agents.js CLAUDE_VALUE, CODEX_VALUE), so it isn't taken
 # for a first message.
-CLAUDE_VALUE = {"--add-dir", "--mcp-config", "--append-system-prompt", "--system-prompt", "--allowedTools", "--allowed-tools",
+CLAUDE_VALUE = {"--add-dir", "--mcp-config", "--append-system-prompt", "--append-system-prompt-file", "--system-prompt",
+                "--allowedTools", "--allowed-tools",
                 "--disallowedTools", "--disallowed-tools", "--agent", "--agents", "--plugin-dir", "--fallback-model",
                 "--output-format", "--input-format", "--name", "--setting-sources", "--betas", "--debug-file",
                 "--model", "--effort", "--settings", "--permission-mode"}
