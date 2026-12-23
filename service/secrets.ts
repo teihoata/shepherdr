@@ -26,26 +26,42 @@ const BIN = [join(import.meta.dir, "..", "bin", "shepherdr-secret"), join(HOME, 
 /** shepherdr-secret as installed here. */
 export const secretBin = () => BIN;
 
-/** One secret's value for the service's own use (a Mac's Screen Sharing password: service/screens.ts), never shown
- *  nor logged, as the voice key is read (core/voice.js voiceKey): this machine's vault when it keeps the secrets (or
- *  none is named yet), else the keeper's, read over herdr-core's link into memory only. Everywhere's value, or this
- *  machine's own. undefined: none is set, or the keeper can't be asked now. */
-export async function secretValue(name: string, hub?: Pick<Hub, "call">): Promise<string | undefined> {
+/** A kept secret's value from a vault's JSON text: for a screen's space, its own space's value (exact space id, or the
+ *  space's bare id on the keeper) first, else Everywhere's; with no space (a screen's own machine password), this
+ *  machine's own first, else Everywhere's. Names only ever leave the vault; this is for service-side keystrokes. */
+export function pickSecretValue(vaultText: string, name: string, space?: string | null, keeper?: string | null): string | undefined {
+  try {
+    const all = (JSON.parse(vaultText)?.secrets ?? []) as any[];
+    const has = (e: any) => e?.name === name && typeof e?.value === "string" && e.value.length > 0;
+    if (space) {
+      const spaces = new Set([space]);
+      if (keeper && space.startsWith(`${keeper}/`)) spaces.add(space.slice(keeper.length + 1));
+      const hit = all.find((e) => has(e) && e.scope === "space" && spaces.has(e.space));
+      if (hit) return hit.value;
+      const global = all.find((e) => has(e) && e.scope === "everywhere");
+      return global?.value;
+    }
+    const mine = all.find((e) => has(e) && e.scope === "machine" && !e.machine);
+    const global = all.find((e) => has(e) && e.scope === "everywhere");
+    return mine?.value ?? global?.value;
+  } catch { return undefined; }
+}
+
+/** One secret's value for the service's own use (a Mac's Screen Sharing password: service/screens.ts; a kept secret
+ *  typed into a screen: service/screens.ts), never shown nor logged, as the voice key is read (core/voice.js
+ *  voiceKey): this machine's vault when it keeps the secrets (or none is named yet), else the keeper's, read over
+ *  herdr-core's link into memory only. With a space: that space's value, else Everywhere's; without: this machine's
+ *  own, else Everywhere's. undefined: none is set, or the keeper can't be asked now. */
+export async function secretValue(name: string, hub?: Pick<Hub, "call">, space?: string | null): Promise<string | undefined> {
   if (!NAME.test(name)) return undefined;
   const p = spawn([BIN, "where", "--json"], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
   const out = await new Response(p.stdout).text();
   let w: { here?: boolean; set?: boolean; name?: string | null } | null = null;
   try { w = (await p.exited) === 0 ? JSON.parse(out) : null; } catch {}
-  const pick = (text: string) => {
-    try {
-      const all = (JSON.parse(text)?.secrets ?? []) as any[];
-      const e = all.find((x) => x?.name === name && x?.scope === "machine" && !x?.machine) ?? all.find((x) => x?.name === name && x?.scope === "everywhere");
-      return typeof e?.value === "string" && e.value ? e.value : undefined;
-    } catch { return undefined; }
-  };
-  if (!w || w.here || !w.set || !w.name || !hub) { try { return pick(readFileSync(VAULT, "utf8")); } catch { return undefined; } }
-  // the keeper's Everywhere value, as base64 so no output handling can change it
-  const script = `import base64, json, os\n${PY}\ntry:\n    v = json.load(open(SHEP(".herdr/vault.json")))\n    e = next((e for e in v.get("secrets", []) if e.get("name") == ${JSON.stringify(name)} and e.get("scope") == "everywhere" and isinstance(e.get("value"), str)), None)\n    print(base64.b64encode(e["value"].encode()).decode() if e else "")\nexcept Exception:\n    print("")\n`;
+  if (!w || w.here || !w.set || !w.name || !hub) { try { return pickSecretValue(readFileSync(VAULT, "utf8"), name, space); } catch { return undefined; } }
+  // the keeper's value, as base64 so no output handling can change it
+  const spaces = space ? [space, ...(space.startsWith(`${w.name}/`) ? [space.slice(w.name!.length + 1)] : [])] : [];
+  const script = `import base64, json, os\n${PY}\ntry:\n    v = json.load(open(SHEP(".herdr/vault.json")))\n    e = next((e for e in v.get("secrets", []) if e.get("name") == ${JSON.stringify(name)} and e.get("scope") == "space" and e.get("space") in ${JSON.stringify(spaces)} and isinstance(e.get("value"), str)), None)\n    if not e:\n        e = next((e for e in v.get("secrets", []) if e.get("name") == ${JSON.stringify(name)} and e.get("scope") == "everywhere" and isinstance(e.get("value"), str)), None)\n    print(base64.b64encode(e["value"].encode()).decode() if e else "")\nexcept Exception:\n    print("")\n`;
   const r = await hub.call<{ code: number; stdout: string }>("machine.exec", { on: w.name, argv: ["python3", "-c", script], timeout: 15 }, 20_000).catch(() => null);
   if (!r || r.code !== 0) return undefined;
   const b64 = Buffer.from(r.stdout ?? "", "base64").toString("utf8").trim();

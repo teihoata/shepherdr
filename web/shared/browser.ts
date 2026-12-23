@@ -67,6 +67,8 @@ export type BrowserDown =
   | { type: 'hover'; box: BrowserPick['box'] | null }
   /** gone: the browser closed with its task (stopped or merged); the panel doesn't come back for it */
   | { type: 'error'; message: string; gone?: boolean }
+  /** the service typed a kept secret (or why it couldn't): only its name, never its value */
+  | { type: 'secret-typed'; ok: boolean; name?: string; error?: string }
 
 export interface FrameMeta {
   deviceWidth: number
@@ -84,6 +86,8 @@ export type BrowserUp =
   | { type: 'input_keyboard'; eventType: string; key?: string; code?: string; text?: string; windowsVirtualKeyCode?: number; modifiers?: number }
   | { type: 'input_touch'; eventType: string; touchPoints: { x: number; y: number; id?: number }[]; modifiers?: number }
   | { type: 'text'; text: string }
+  /** type a kept secret by name into the focused field; the service reads its value, the page never sees it */
+  | { type: 'type-secret'; name: string }
   | { type: 'go'; url: string }
   | { type: 'back' }
   | { type: 'forward' }

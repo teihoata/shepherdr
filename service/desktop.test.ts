@@ -3,7 +3,7 @@
 // are dropped until the person drives, and a thumbnail is read as a PNG.
 import { afterAll, expect, test } from "bun:test";
 import { inflateSync } from "node:zlib";
-import { clientGate, clientMessageLength, desktopRelay, vnc, vncAnswer, type Bytes, type DesktopTarget } from "./desktop.ts";
+import { clientGate, clientMessageLength, desktopRelay, vnc, vncAnswer, vncKeyEvents, type Bytes, type DesktopTarget } from "./desktop.ts";
 
 const servers: { stop(): void }[] = [];
 afterAll(() => servers.forEach((s) => s.stop()));
@@ -122,6 +122,40 @@ test("a password is answered by the service, never by the page", async () => {
   desktopRelay({ ok: true, port: srv.port, own: false, password: "nope" }, wrong, { driving: () => false });
   await until(() => wrong.closed);
   expect(wrong.sent.length).toBe(0);
+});
+
+test("a kept secret is typed straight into the screen server, never to the page, and only while driving", async () => {
+  const srv = fakeVnc(), p = page();
+  let drive = true, inputs = 0;
+  const r = desktopRelay({ ok: true, port: srv.port, own: true }, p, { driving: () => drive, input: () => inputs++ });
+  expect(r.type("too early")).toBe(false);
+  await until(() => p.sent.length >= 12);
+  r.message(new TextEncoder().encode("RFB 003.008\n"));
+  await until(() => p.sent.length >= 14);
+  r.message(new Uint8Array([1]));
+  await until(() => p.sent.length >= 18);
+  r.message(new Uint8Array([1]));
+  await until(() => p.sent.length >= 18 + 28);
+  const secret = "p@ss 1\n";
+  expect(r.type(secret)).toBe(true);
+  const ev = (sym: number, down: number) => [4, down, 0, 0, (sym >>> 24) & 255, (sym >>> 16) & 255, (sym >>> 8) & 255, sym & 255];
+  const want = [...secret].map((ch) => (ch === "\n" ? 0xff0d : ch.codePointAt(0)!)).flatMap((sym) => [ev(sym, 1), ev(sym, 0)]);
+  await until(() => srv.got.length === 1 + want.length);
+  expect(srv.got.slice(1)).toEqual(want);
+  expect(inputs).toBe(1);
+  // the page only ever gets the server's bytes: no typed key event (and no secret text) comes back
+  expect(Buffer.from(p.sent).indexOf(Buffer.from("p@ss 1"))).toBe(-1);
+  drive = false;
+  expect(r.type("more")).toBe(false);
+  expect(srv.got.length).toBe(1 + want.length);
+  // newlines are Enter; CR is skipped; Unicode uses X11's Unicode keysym range
+  expect([...vncKeyEvents("a\r\n\t€")]).toEqual([
+    ...ev(0x61, 1), ...ev(0x61, 0),
+    ...ev(0xff0d, 1), ...ev(0xff0d, 0),
+    ...ev(0xff09, 1), ...ev(0xff09, 0),
+    ...ev(0x1000000 + 0x20ac, 1), ...ev(0x1000000 + 0x20ac, 0),
+  ]);
+  r.end();
 });
 
 test("a desktop that can't be shown closes at once, and one that isn't there too", async () => {
