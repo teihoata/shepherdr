@@ -16,25 +16,27 @@ test('a pasted screenshot (long-press, Paste) attaches as a picture', () => {
   expect(got.map((x) => x.name)).toEqual(['screenshot-2026-11-23-101500.png'])
 })
 
-test('no photo button: on a phone + is the only button, and its Photos opens an image-only picker where one tap attaches', () => {
-  const phone = renderToStaticMarkup(<AddButtons finger onFiles={() => undefined} />)
+test('no photo button: + is the only button, and its Photos opens an image-only picker where one tap attaches', () => {
+  const phone = renderToStaticMarkup(<AddButtons onFiles={() => undefined} onSecret={() => undefined} />)
   expect(phone).not.toContain('Add photos')
   expect(phone.match(/<button/g)?.length).toBe(1)
   expect(phone).toContain('aria-label="Add"')
   // + › Photos: one picture, so a tap on it in Android's picker attaches it (no Add tap)
   expect(phone).toMatch(/<input type="file" accept="image\/\*" hidden="" data-photo=""/)
   expect(phone).not.toContain('data-photos')
-  // a desktop: + opens files straight away
-  const desk = renderToStaticMarkup(<AddButtons finger={false} onFiles={() => undefined} />)
-  expect(desk).toContain('aria-label="Add files"')
-  expect(desk).not.toContain('accept=')
+  // a desktop has the same + menu
+  const desk = renderToStaticMarkup(<AddButtons onFiles={() => undefined} onSecret={() => undefined} />)
+  expect(desk).toContain('aria-label="Add"')
+  expect(desk).toMatch(/<input type="file" multiple="" hidden=""/)
+  expect(desk).toMatch(/data-photo=""/)
 })
 
-test('the plus menu is Photos then Files: no Paste image item, and no chip that reads the clipboard by itself', async () => {
+test('the plus menu is Photos, Files then Give a secret: no Paste image item, and no chip that reads the clipboard by itself', async () => {
   const src = await Bun.file(new URL('./client.tsx', import.meta.url)).text()
   expect(src).not.toContain('Paste image')
   expect(src).not.toContain('Paste copied picture')
   expect(src).not.toContain('clipboard.read')
   const menu = src.slice(src.indexOf('export function AddButtons'), src.indexOf("{ label: 'Add' }"))
-  expect([...menu.matchAll(/label: '([^']+)'/g)].map((m) => m[1])).toEqual(['Photos', 'Files'])
+  expect([...menu.matchAll(/label: '([^']+)'/g)].map((m) => m[1])).toEqual(['Photos', 'Files', 'Give a secret'])
+  expect(menu).toContain("{ icon: 'key', label: 'Give a secret', run: onSecret }")
 })

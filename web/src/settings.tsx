@@ -265,7 +265,7 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
 
 /** Add or replace a secret: its name, the value in a masked box, and who may use it. Agents use it by name and never
  *  see it. */
-export function secretDialog(snap: Snapshot, place: string, name?: string, scope?: string, opts: { fresh?: boolean; done?(): void; card?: { chat: string; id: string } } = {}) {
+export function secretDialog(snap: Snapshot, place: string, name?: string, scope?: string, opts: { fresh?: boolean; done?(): void; card?: { chat: string; id?: string; tell?: boolean } } = {}) {
   openForm(
     function Form({ close }) {
       const [n, setN] = useState(name ?? '')

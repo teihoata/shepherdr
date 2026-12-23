@@ -30,7 +30,7 @@ import { expandPicked, useMentions } from './mentions.tsx'
 import { modelTyped, useSlash } from './slash.tsx'
 import { dropped, pasted } from './paste.ts'
 import { addPaste, dropPaste, isLongMessage, isLongPaste, joined, peekOf, setPastes, sizeOf, usePastes, type Paste } from './fold.ts'
-import { fineOnly, touch } from './clip.ts'
+import { fineOnly } from './clip.ts'
 import { landLaunchShare, putAway, useLanded, watchLastChat } from './share.ts'
 import { openSendTo } from './sendto.tsx'
 import { ReplyPress, repliesHidden, suggestionOf, suggestionsOn } from './suggest.ts'
@@ -40,6 +40,7 @@ import { BoxThumb, openPreview, SentThumb, sourcesOf } from './thumbs.tsx'
 import { heldStep, signOf } from './typing.ts'
 import { Jobs } from './jobs.tsx'
 import { secretDialog } from '@client/settings.tsx'
+import { secretFromBox } from './secret.ts'
 import { newsRow, type NewsRow } from './news.ts'
 import { cardsAfter, cardsNow, stillLoading, TRIES, wantsEarlier } from './hold.ts'
 import { onPageReturn } from '@client/viewport.ts'
@@ -1108,8 +1109,6 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   // #1538: what Send just sent, so the keyboard writing it back into the empty box is dropped
   const sentRef = useRef<Sent | null>(null)
   const composing = useRef(false)
-  // a finger (a phone, a tablet): + opens a menu with Photos and Files
-  const finger = useMemo(touch, [])
   const shared = useLanded() === key
   useGrow(ref, text)
   // #1550: on a desktop, a chat switched to takes the keyboard, its draft kept, unless you're typing somewhere else (a
@@ -1313,7 +1312,13 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
         />
       </div>
       <div className="cbar">
-        <AddButtons finger={finger} onFiles={(f) => attach(key, key, f)} />
+        <AddButtons
+          onFiles={(f) => attach(key, key, f)}
+          onSecret={() => {
+            const { level, opts } = secretFromBox(snap, thread.place, key)
+            secretDialog(snap, level, undefined, level, opts)
+          }}
+        />
         <AgentLine
           pick={pick}
           machine={machine}
@@ -1339,10 +1344,9 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   )
 }
 
-/** +: on a desktop it opens files; on a phone or tablet a menu first: Photos, Files. Photos opens Android's
- *  photo picker straight away, newest first, and one tap on a picture attaches it (one at a time: picking several needs an
- *  Add tap more, measured on Android 15); Files takes several pictures at once */
-export function AddButtons({ finger, onFiles }: { finger: boolean; onFiles: (f: File[]) => void }) {
+/** +: a menu of Photos, Files and Give a secret. Photos opens an image-only picker, one tap attaches a picture; Files
+ *  takes several pictures or files at once; Give a secret opens the masked secret box for this chat's space. */
+export function AddButtons({ onFiles, onSecret }: { onFiles: (f: File[]) => void; onSecret: () => void }) {
   const pickFile = useRef<HTMLInputElement>(null)
   const pickPhoto = useRef<HTMLInputElement>(null)
   const take = (e: { target: HTMLInputElement }) => {
@@ -1350,21 +1354,20 @@ export function AddButtons({ finger, onFiles }: { finger: boolean; onFiles: (f: 
     e.target.value = ''
   }
   const plus = (e: { currentTarget: Element }) =>
-    finger
-      ? openMenu(
-          e.currentTarget,
-          [
-            { icon: 'image', label: 'Photos', run: () => pickPhoto.current?.click() },
-            { icon: 'doc', label: 'Files', run: () => pickFile.current?.click() },
-          ],
-          { label: 'Add' },
-        )
-      : pickFile.current?.click()
+    openMenu(
+      e.currentTarget,
+      [
+        { icon: 'image', label: 'Photos', run: () => pickPhoto.current?.click() },
+        { icon: 'doc', label: 'Files', run: () => pickFile.current?.click() },
+        { icon: 'key', label: 'Give a secret', run: onSecret },
+      ],
+      { label: 'Add' },
+    )
   return (
     <>
-      <IB icon="plus" label={finger ? 'Add' : 'Add files'} onClick={plus} />
+      <IB icon="plus" label="Add" onClick={plus} />
       <input ref={pickFile} type="file" multiple hidden onChange={take} />
-      {finger && <input ref={pickPhoto} type="file" accept="image/*" hidden data-photo="" onChange={take} />}
+      <input ref={pickPhoto} type="file" accept="image/*" hidden data-photo="" onChange={take} />
     </>
   )
 }
