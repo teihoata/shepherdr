@@ -576,10 +576,11 @@ def cmd_start(args):
                 q.pop("argv")
         argv = agent_argv(None, args.argv) if args.argv else worker_argv(s, t, space, args.agent) if args.agent else \
             (q.get("argv") or worker_argv(s, t, space))
-        if not args.argv and not q.get("custom"):
+        custom = bool(args.argv) or (not args.argv and not args.agent and not picked and bool(q.get("custom")) and argv == q.get("argv"))
+        if not args.argv and not custom:
             require_task_cli(agent_key(argv))
         parent = args.parent or q.get("parent")
-        plan = {"argv": argv, "space": space, "parent": parent, **({"custom": True} if args.argv else {})}
+        plan = {"argv": argv, "space": space, "parent": parent, **({"custom": True} if custom else {})}
         at = scheduled_at(args)
         if not at and t["state"] == "scheduled" and not args.now:
             at = t.get("scheduled_for")
@@ -597,6 +598,7 @@ def cmd_start(args):
             v = view(s, t)
         else:
             a = begin(s, t, argv, space, parent)
+            _mark_custom(s, t, a, custom)
             v = view(s, t)
     # The scheduler starts queued tasks and tells the Assistant its tasks' news.
     try:
@@ -1651,10 +1653,17 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
         raise
 
 
+def keeps_custom_argv(t, prev):
+    """Whether the last agent's stored argv is a hand-written start --argv still in force (not a stale
+    settings-built command, and not left behind by a later edit of the task's picks)."""
+    return bool(prev and prev.get("argv") and (prev.get("custom") or t.get("custom_argv"))
+                and (t.get("pick_at") or 0) <= (prev.get("at") or 0))
+
+
 def restart_argv(s, t, space, key, argv_json):
     prev = last_agent(t)
-    # The last agent's argv again, unless the task's agent, model, effort or flags changed since (edit).
-    keep = prev and prev.get("argv") and (t.get("pick_at") or 0) <= (prev.get("at") or 0)
+    # Rebuild fresh from current settings and the task's picks; only a hand-written start --argv is kept.
+    keep = keeps_custom_argv(t, prev)
     argv = agent_argv(None, argv_json) if argv_json else worker_argv(s, t, space, key) if key else \
         (prev["argv"] if keep else worker_argv(s, t, space))
     if not argv_json:
@@ -1663,17 +1672,29 @@ def restart_argv(s, t, space, key, argv_json):
     return argv
 
 
+def _mark_custom(s, t, a, custom):
+    if custom and isinstance(a, dict):
+        a["custom"] = True
+    if custom:
+        t["custom_argv"] = True
+    else:
+        t.pop("custom_argv", None)
+    s.dirty = True
+    return a
+
+
 def _start_again(s, t, space, key, argv_json, message, parent, nudge):
     prev = last_agent(t)
     parent = parent_for(parent or (prev or {}).get("parent"), space)
     argv = restart_argv(s, t, space, key, argv_json)
+    custom = bool(argv_json) or (key is None and keeps_custom_argv(t, prev))
     same = prev and agent_key(argv) == prev.get("agent")
     res = resume_argv(argv, prev["session"], folder_for(s, t)) if same and prev.get("session") else None
     if res:
-        return launch(s, t, argv, space, message or nudge, parent=parent, resume=res), True
+        return _mark_custom(s, t, launch(s, t, argv, space, message or nudge, parent=parent, resume=res), custom), True
     text = handoff(s, t, prev, parent, argv) + (("\n\n" + message) if message else "")
     t["review_gate"] = True
-    return launch(s, t, argv, space, text, parent=parent), False
+    return _mark_custom(s, t, launch(s, t, argv, space, text, parent=parent), custom), False
 
 
 # SHEP-189: what a resumed agent hears first. Its session comes back with no message, so without this

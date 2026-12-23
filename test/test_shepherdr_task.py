@@ -10688,6 +10688,117 @@ class Next32(unittest.TestCase):
         self.assertFalse(hasattr(settings, "instructions_part"))
 
 
+class RebuildArgvOnRestart(unittest.TestCase):
+    """A restarted or resumed agent rebuilds its command from current settings and the task's picks.
+    Only a hand-written start --argv is kept, and an immediate non-zero exit says what failed."""
+
+    setUp = Next32.setUp
+    add = Next32.add
+    agent = Next32.agent
+    begun = Next32.begun
+    change = Next32.change
+    listed = Next32.listed
+    stopped_pass = Next32.stopped_pass
+    run_cmd, tick_at, task = Scheduled.run_cmd, Scheduled.tick_at, Scheduled.task
+
+    def write_settings(self, data):
+        with open(os.path.join(self.tmp, "settings.json"), "w") as f:
+            json.dump(data, f)
+
+    def test_stale_stored_argv_is_rebuilt_on_resume(self):
+        import shepherdr_task.settings as settings
+        import shepherdr_task.base as base
+        self.add("Fix login")
+        self.write_settings({"everywhere": {"worker": {"agent": "opencode", "model": "opencode/settings"}}})
+        self.change(state="running", started=1, agent="opencode", model="opencode-go/kimi-k3.1-pro",
+                    stopped_by="error", stopped_why="Its agent is no longer running.", stopped_at=1,
+                    agents=[{"address": "t9", "agent": "opencode", "at": 1, "session": "ses_old",
+                             "argv": ["opencode", "--mini", "--model", "opencode/old"]}])
+        self.live[:] = []
+        got = {}
+
+        def launch(s, t, argv, space, message=None, parent=None, resume=None, role=None):
+            got.update(argv=argv, resume=resume)
+            rec = {"address": "t10", "agent": "opencode", "argv": argv, "at": base.now()}
+            t["agents"].append(rec)
+            return rec
+
+        with self.mock.patch.object(self.commands, "worker_argv", settings.worker_argv), \
+                self.mock.patch.object(self.commands, "launch", launch), \
+                self.mock.patch.object(self.commands, "parent_for", lambda p, sp: None):
+            self.run_cmd(self.commands.cmd_resume, id="1")
+        argv = got["argv"]
+        self.assertEqual(argv[:2], ["opencode", "mini"])
+        self.assertNotIn("--mini", argv)
+        self.assertEqual(argv[argv.index("--model") + 1], "opencode-go/kimi-k3.1-pro")
+        # the stale command is gone from the resume too, and it resumes the same session
+        self.assertNotIn("--mini", got["resume"])
+        self.assertEqual(got["resume"][got["resume"].index("--session") + 1], "ses_old")
+        self.assertFalse(self.task(1)["agents"][-1].get("custom"))
+
+    def test_explicit_custom_argv_is_still_kept(self):
+        import shepherdr_task.settings as settings
+        import shepherdr_task.base as base
+        self.write_settings({"everywhere": {"worker": {"agent": "claude", "model": "new-model"}}})
+        self.add("Fix login")
+
+        def begin(s, t, argv, space, parent=None):
+            rec = {"address": "t9", "agent": "claude", "argv": argv, "at": 1, "session": "S1"}
+            t["agents"].append(rec)
+            t["state"], t["started"] = "running", 1
+            s.dirty = True
+            return rec
+
+        with self.mock.patch.object(self.commands, "begin", begin):
+            self.run_cmd(self.commands.cmd_start, id="1", argv='["claude", "--model", "custom-model"]')
+        self.assertTrue(self.task(1)["agents"][-1].get("custom"))
+        self.live[:] = []
+        got = {}
+
+        def launch(s, t, argv, space, message=None, parent=None, resume=None, role=None):
+            got.update(argv=argv, resume=resume)
+            rec = {"address": "t10", "agent": "claude", "argv": argv, "at": base.now()}
+            t["agents"].append(rec)
+            return rec
+
+        with self.mock.patch.object(self.commands, "worker_argv", settings.worker_argv), \
+                self.mock.patch.object(self.commands, "launch", launch), \
+                self.mock.patch.object(self.commands, "parent_for", lambda p, sp: None):
+            self.run_cmd(self.commands.cmd_resume, id="1")
+        self.assertEqual(got["argv"], ["claude", "--model", "custom-model"])
+        self.assertNotIn("new-model", " ".join(got["argv"]))
+        self.assertTrue(self.task(1)["agents"][-1].get("custom"))
+
+    def test_an_immediate_crash_shows_the_command_and_exit_code(self):
+        import shepherdr_task.base as base
+        self.begun()
+        now = base.now()
+        path = os.path.join(self.tmp, "agent-exit")
+        with open(path, "w") as f:
+            f.write("2")
+        self.change(agents=[{"address": "t10", "agent": "opencode", "argv": ["opencode", "--mini", "--model", "old"],
+                             "at": now - 2000, "exit_file": path}])
+        self.live[:] = []
+        v = self.listed()[1]
+        self.assertEqual((v["needs"], v["stopped_by"]), ("stopped", "error"))
+        self.assertIn("exit code 2", v["stopped_why"])
+        self.assertIn("opencode --mini --model old", v["stopped_why"])
+        report = self.stopped_pass()
+        why = self.task(1)["stopped_why"]
+        self.assertIn("exit code 2", why)
+        self.assertIn("opencode --mini --model old", why)
+        self.assertEqual(report["stopped"], [{"task": "APP-1", "by": "error", "why": why}])
+
+    def test_an_old_non_zero_exit_is_still_the_plain_stopped_line(self):
+        import shepherdr_task.base as base
+        self.begun()
+        now = base.now()
+        self.change(started=now - 150000, agents=[{"address": "t10", "agent": "opencode", "argv": ["opencode", "mini"],
+                                                   "at": now - 150000, "exit_code": 2, "exit_at": now - 125000}])
+        self.live[:] = []
+        self.assertEqual(self.listed()[1]["stopped_why"], "Its agent is no longer running.")
+
+
 class LastWords(unittest.TestCase):
     """Agents forgot proof and hands mid-brief: both are a brief's very last words, after its Settings block."""
     setUp, run_cmd, add = Scheduled.setUp, Scheduled.run_cmd, Scheduled.add

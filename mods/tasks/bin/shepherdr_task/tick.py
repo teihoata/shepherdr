@@ -11,9 +11,8 @@ import time
 from .base import Fail, git, guard, hc_json, now, PR_EVERY, run, SHELLS, STORE, stop_note
 from .settings import check_automatic_agent, machine_name, worker_argv
 from .agents import (
-    agent_log, agent_running, busy_again, carried_on, clear_stopped, detail, error_words, GONE, held_ask, last_question, live_agents,
-    mid_turn_agents, own_work, ready_turns, starting, status_word,
-    task_status,
+    agent_log, agent_running, busy_again, carried_on, clear_stopped, detail, error_words, GONE, held_ask, immediate_crash_reason,
+    last_question, live_agents, mid_turn_agents, own_work, ready_turns, starting, status_word, task_status,
 )
 from .provider import provider_cut, provider_error
 from .sessions import find_lost_logs, refresh_sessions
@@ -559,6 +558,12 @@ def tick_turn(s, report):
             argv = q.get("argv") or worker_argv(s, t, sp)
             check_automatic_agent(argv)
             a = begin(s, t, argv, sp, q.get("parent"))
+            if q.get("custom") and isinstance(a, dict):
+                a["custom"] = True
+                t["custom_argv"] = True
+                s.dirty = True
+            elif not q.get("custom") and t.pop("custom_argv", None) is not None:
+                s.dirty = True
         except Fail as e:
             t["attention"] = f"Couldn't start: {e}"
             s.dirty = True
@@ -760,6 +765,9 @@ def stopped_now(s, t, mine):
     provider cut off (out of allowance: its plan's limit)."""
     running = [k for k in mine if agent_running(k)]
     if not running:
+        crash = immediate_crash_reason(t, mine)
+        if crash:
+            return "error", crash
         return None if starting(t) else ("error", GONE)
     workers = [k for k in running if (k.get("labels") or {}).get("shepherdr.role") != "reviewer"]
     if not workers or any(status_word(k) == "working" for k in workers):
