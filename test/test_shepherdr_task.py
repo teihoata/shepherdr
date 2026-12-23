@@ -10903,6 +10903,98 @@ class Schedules32(unittest.TestCase):
             self.assertIn("Rate limited", schedules[0]["last_error"]["message"])
             self.assertFalse(schedules[1]["paused"])
 
+    def test_repeated_start_failures_update_one_card_then_pause(self):
+        from shepherdr_task import news
+        from shepherdr_task.base import Fail
+        self.clock = 1_800_000_000_000
+        due = self.auto("add", title="Nightly sweep", prompt="Go.", when="every 30 minutes")["next_run"]
+
+        def fail(s, t, argv, space, parent=None):
+            t["state"], t["started"] = "running", 1
+            s.dirty = True
+            raise Fail("hc run failed")
+
+        def state():
+            with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+                return list(s.data["tasks"]), dict(s.data["automations"][0]), s.find(1)
+
+        with self.mock.patch.object(self.au, "begin", fail):
+            fired = self.round(due + 1000)
+            self.assertEqual([(x["task"], x["why"]) for x in fired], [("APP-1", "time")])
+            ts, a, t = state()
+            self.assertEqual(len(ts), 1)
+            self.assertEqual((t["id"], t["state"], t["attention"]), (1, "failed", "Couldn't start: hc run failed"))
+            self.assertNotIn("started", t)
+            self.assertFalse(a["paused"])
+            with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+                v, event, _ = news.news_state(s, s.find(1), [])
+                self.assertEqual((v["status"], v["needs"], event), ("needs", "attention", "failed"))
+            fired = self.round(a["next_run"] + 1000)
+            self.assertEqual([x["task"] for x in fired], ["APP-1"])
+            ts, a, t = state()
+            self.assertEqual(len(ts), 1)
+            self.assertEqual(t["id"], 1)
+            self.assertRegex(t["attention"], r"^Couldn't start \(failed 2 times, last \d\d:\d\d\): hc run failed$")
+            self.assertFalse(a["paused"])
+            fired = self.round(a["next_run"] + 1000)
+            self.assertEqual([x["task"] for x in fired], ["APP-1"])
+            ts, a, t = state()
+            self.assertEqual(len(ts), 1)
+            self.assertRegex(t["attention"], r"^Couldn't start \(failed 3 times, last \d\d:\d\d\): hc run failed$")
+            self.assertTrue(a["paused"])
+            self.assertIn("Paused after 3 identical start failures", a["last_error"]["message"])
+            self.assertIn("hc run failed", a["last_error"]["message"])
+            self.assertEqual(self.round(self.clock + 3600000), [])
+        shown = self.auto("show", id="1")
+        self.assertTrue(shown["paused"])
+        self.assertFalse(shown["active"])
+        self.assertIn("Paused after 3 identical start failures", shown["last_error"]["message"])
+
+    def test_clean_start_resets_the_failure_count(self):
+        from shepherdr_task.base import Fail
+        self.auto("add", title="Nightly sweep", prompt="Go.", when="every 30 minutes")
+        self.clock = 1_800_000_000_000
+
+        def fail(s, t, argv, space, parent=None):
+            t["state"], t["started"] = "running", 1
+            s.dirty = True
+            raise Fail("hc run failed")
+
+        def start(s, t, argv, space, parent=None):
+            t["state"], t["started"] = "running", 1
+            s.dirty = True
+            self.started.append((s.ref(t), argv, space, parent))
+            return {"address": "t9", "agent": "claude"}
+
+        def state():
+            with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+                return list(s.data["tasks"]), dict(s.data["automations"][0])
+
+        with self.mock.patch.object(self.au, "begin", fail):
+            self.auto("run-now", id="1")
+            self.clock += 30 * 60000
+            self.auto("run-now", id="1")
+            ts, a = state()
+            self.assertEqual((len(ts), a["start_failure"]["count"]), (1, 2))
+        with self.mock.patch.object(self.au, "begin", start):
+            self.clock += 30 * 60000
+            self.auto("run-now", id="1")
+        ts, a = state()
+        self.assertNotIn("start_failure", a)
+        self.assertIsNone(a.get("last_error"))
+        self.assertFalse(a["paused"])
+        self.assertEqual([(t["id"], t["state"]) for t in ts], [(1, "failed"), (2, "running")])
+        with self.mock.patch.object(self.au, "begin", fail):
+            self.clock += 30 * 60000
+            self.auto("run-now", id="1")
+        ts, a = state()
+        self.assertEqual(a["start_failure"]["count"], 1)
+        self.assertFalse(a["paused"])
+        by_id = {t["id"]: t for t in ts}
+        self.assertEqual(sorted(by_id), [1, 2, 3])
+        self.assertEqual((by_id[1]["state"], by_id[2]["state"], by_id[2].get("attention")), ("failed", "running", None))
+        self.assertEqual((by_id[3]["state"], by_id[3]["attention"]), ("failed", "Couldn't start: hc run failed"))
+
     def test_a_schedule_by_its_title(self):
         """SHEP-322: a schedule is named by its title too; one that fits several is refused."""
         self.auto("add", title="Dependency check", prompt="x", when="mondays 9:00")

@@ -159,6 +159,9 @@ def task_status(task, live):
     if st == "scheduled":
         from .when import starts_words
         return "scheduled", None, starts_words(task.get("scheduled_for") or now(), now())
+    if st == "failed":
+        # A scheduled run that never started: Needs you with why, never also "Agent stopped".
+        return "needs", "attention", task.get("attention") or "Couldn't start"
     if st not in ("running", "ready"):
         return (st if st in STATUSES else "todo"), None, None
     # #995: a question or permission waiting on the chat's card counts as asking, whatever the
