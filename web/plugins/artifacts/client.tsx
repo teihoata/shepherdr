@@ -155,7 +155,8 @@ function menu(anchor: Element, a: Artifact, v: number) {
 
 /** What the page's frame says (the link catcher the service puts first in every artifact page): a link to open, and
  *  whether it shows a page of the artifact. "link": another site in a new tab, this app's own (an artifact, a task, a
- *  space) in place; "inside": the next load is the artifact's own file (a picture or a PDF says nothing). */
+ *  space) in place; "inside": the next load is the artifact's own file (a picture or a PDF says nothing); "file": the
+ *  artifact asks for one of its own files to be opened in a new tab or saved (see ownFileOf). */
 export function onFrameSaid(d: unknown, here: string, open: (href: string) => void, newTab: (href: string) => void): 'page' | 'inside' | null {
   const m = d as { shepherdr?: unknown; href?: unknown } | null
   if (!m || typeof m !== 'object') return null
@@ -165,6 +166,33 @@ export function onFrameSaid(d: unknown, here: string, open: (href: string) => vo
     return null
   }
   return m.shepherdr === 'page' || m.shepherdr === 'inside' ? m.shepherdr : null
+}
+
+/** An artifact page asking the app to open (save false: target="_blank") or save (save true: download) one of its own
+ *  files cleanly, as a sandboxed frame can't. Only a URL under this artifact version's own page address is accepted. */
+export function ownFileOf(d: unknown, here: string, id: string, v: number): { href: string; save: boolean; name: string } | null {
+  const m = d as { shepherdr?: unknown; href?: unknown; save?: unknown; name?: unknown } | null
+  if (!m || typeof m !== 'object' || m.shepherdr !== 'file' || typeof m.href !== 'string' || !m.href) return null
+  let h: URL, u: URL
+  try { h = new URL(here); u = new URL(m.href, h) } catch { return null }
+  const base = `/api/artifacts/${encodeURIComponent(id)}/v/${v}/`
+  if (u.origin !== h.origin || !u.pathname.includes(base) || !/\/page\//.test(u.pathname)) return null
+  let last = 'file'
+  try { last = decodeURIComponent(u.pathname.split('/').pop() || '') || 'file' } catch {}
+  const name = typeof m.name === 'string' && m.name.trim() ? m.name.replace(/[\\/\0]/g, '').trim().slice(0, 200) : last
+  return { href: u.href, save: m.save === true, name }
+}
+
+/** Save one of an artifact's own files from the app (not the sandboxed frame) so the browser keeps it with its name. */
+function saveOwnFile(href: string, name: string) {
+  const a = document.createElement('a')
+  a.href = href
+  a.download = name || 'file'
+  a.rel = 'noopener'
+  a.style.display = 'none'
+  document.body.append(a)
+  a.click()
+  a.remove()
 }
 
 /** what the page says about a tap while marking up (its link catcher): where on the whole page, as fractions */
@@ -206,6 +234,11 @@ function Page({ a, v, markup, setPin }: { a: Artifact; v: number; markup: boolea
       const what = onFrameSaid(d, location.href, (href) => openLink(href, true), (href) => void window.open(href, '_blank', 'noopener,noreferrer'))
       if (what === 'page') { said.current = Date.now(); setLost(false); tell() }
       else if (what === 'inside') inside.current = true
+      const own = ownFileOf(d, location.href, a.id, v)
+      if (own) {
+        if (own.save) saveOwnFile(own.href, own.name)
+        else window.open(own.href, '_blank', 'noopener,noreferrer')
+      }
       const spot = marking.current ? spotOf(d) : null
       if (spot) setPin(spot)
       if (d?.shepherdr !== 'answer' || typeof d.text !== 'string' || !d.text.trim()) return
