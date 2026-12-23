@@ -110,7 +110,7 @@ def accept_failure(t):
 
 def news_state(s, t, live):
     """What news would say of this task now: {status, why, event, stall}, with live = its running agents."""
-    if t["state"] in ("running", "ready"):
+    if t["state"] in ("running", "ready", "failed"):
         v = view(s, t, live)
     else:
         v = {"status": t["state"] if t["state"] in STATUSES else "todo", "needs": None, "why": None}

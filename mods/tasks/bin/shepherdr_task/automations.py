@@ -47,6 +47,7 @@ EVENT_WORDS = {"added": "a task is added", "ready": "a task is ready", "failed":
                "stalled": "a task stalls"}
 RUNS_KEPT = 50
 STALL_MS = 30 * 60000
+START_FAIL_PAUSE = 3
 HOW = ('Write times like "weekdays 9:00", "daily 9:00,17:30", "mon,thu 8:15", "every 30 minutes", '
        '"every 2 hours on weekdays from 8:00 to 18:00", "hourly", "once 2026-11-05 9:00" or "once tomorrow 9:00" (this machine\'s time zone).')
 
@@ -570,9 +571,29 @@ def run_rules(s, t):
             "its Settings say.")
 
 
+def start_failure_task(s, ref):
+    """The still-open failure card made by a schedule's previous identical start failure, or None."""
+    for t in s.data.get("tasks") or []:
+        if t.get("state") == "failed" and not t.get("archived") and s.ref(t) == ref:
+            return t
+    return None
+
+
+def drop_new_task(s, t):
+    """Undoes a task just made by s.new() for a failed start that updates an existing card instead."""
+    tasks = s.data.get("tasks") or []
+    if t not in tasks:
+        return
+    tasks.remove(t)
+    if s.data.get("next") == t.get("id", 0) + 1:
+        s.data["next"] = t["id"]
+
+
 def fire(s, a, why, brief=None):
     """Adds the automation's task again and starts it (or queues it, as start would). Returns the
     task. A start that fails is the automation's last error, and the task needs the person.
+    A repeated identical start failure updates its existing card; after START_FAIL_PAUSE in a row
+    the schedule pauses until the person resumes it.
     brief: what set it off (event_brief), added under its prompt."""
     prompt = a.get("prompt") or ""
     if brief:
@@ -608,10 +629,31 @@ def fire(s, a, why, brief=None):
         else:
             begin(s, t, argv, space, parent)
         a.pop("last_error", None)
+        a.pop("start_failure", None)
     except Fail as e:
-        run_rec["error"] = str(e)
-        a["last_error"] = {"at": now(), "message": str(e), "kind": "start"}
-        t["attention"] = f"Couldn't start: {e}"
+        message, at = str(e), now()
+        prev = a.get("start_failure") or {}
+        old = start_failure_task(s, prev.get("task")) if prev.get("message") == message else None
+        count = int(prev.get("count") or 1) + 1 if old is not None else 1
+        if old is not None:
+            drop_new_task(s, t)
+            t = old
+        run_rec["error"] = message
+        run_rec["task"] = s.ref(t)
+        when = f"{datetime.datetime.fromtimestamp(at / 1000):%H:%M}"
+        attention = f"Couldn't start: {message}" if count == 1 else \
+            f"Couldn't start (failed {count} times, last {when}): {message}"
+        t["state"] = "failed"
+        t.pop("started", None)
+        t["attention"], t["attention_at"] = attention, at
+        a["start_failure"] = {"message": message, "count": count, "task": s.ref(t), "at": at}
+        a["last_error"] = {"at": at, "message": message, "kind": "start"}
+        if count >= START_FAIL_PAUSE:
+            a["paused"] = True
+            paused_words = f"Paused after {START_FAIL_PAUSE} identical start failures: {message}"
+            a["last_error"] = {"at": at, "kind": "start",
+                                "message": paused_words + ("" if paused_words.endswith(".") else ".") +
+                                           " Fix it, then Resume the schedule."}
     a["last_run"], a["last_task"] = now(), s.ref(t)
     a["runs"] = (a.get("runs") or [])[-(RUNS_KEPT - 1):] + [run_rec]
     analytics.record("schedule.failed" if run_rec.get("error") else "schedule.ran", task=s.ref(t), space=t.get("space"),
@@ -885,6 +927,8 @@ def automations_pass(s, seen, report, feeds=None):
         for why, brief in whys:
             t = fire(s, a, why, brief)
             report["fired"].append({"folder": s.loc["folder"], "automation": auto_ref(s, a), "task": s.ref(t), "why": why})
+            if a.get("paused"):
+                break
         # A one-off leaves the list after its run (3.2): its task carries on by itself.
         if any(w == "time" for w, _ in whys) and a["every"]["kind"] == "once" and not a.get("next_run") and not a.get("on"):
             gone.append(a)
