@@ -265,12 +265,13 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
 
 /** Add or replace a secret: its name, the value in a masked box, and who may use it. Agents use it by name and never
  *  see it. */
-export function secretDialog(snap: Snapshot, place: string, name?: string, scope?: string, opts: { fresh?: boolean; done?(): void; card?: { chat: string; id?: string; tell?: boolean } } = {}) {
+export function secretDialog(snap: Snapshot, place: string, name?: string, scope?: string, opts: { fresh?: boolean; done?(): void; card?: { chat: string; id?: string; tell?: boolean }; value?: string; guessed?: string } = {}) {
   openForm(
     function Form({ close }) {
-      const [n, setN] = useState(name ?? '')
-      const [v, setV] = useState('')
+      const [n, setN] = useState(name ?? opts.guessed ?? '')
+      const [v, setV] = useState(opts.value ?? '')
       const level = scope ?? place
+      const title = name ? `${opts.fresh ? 'Set' : 'Replace'} ${name}` : opts.value !== undefined ? 'Keep it as a secret' : 'Add a secret'
       const ok = async () => {
         const key = n.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_')
         if (!key || !v) return
@@ -279,7 +280,7 @@ export function secretDialog(snap: Snapshot, place: string, name?: string, scope
       }
       return (
         <>
-          <h2>{name ? `${opts.fresh ? 'Set' : 'Replace'} ${name}` : 'Add a secret'}</h2>
+          <h2>{title}</h2>
           <p>{level === 'all' ? 'Every space can use it.' : `Only ${secretWhere(snap, level)} can use it.`}</p>
           {!name && (
             <label className="fld">
@@ -298,7 +299,7 @@ export function secretDialog(snap: Snapshot, place: string, name?: string, scope
         </>
       )
     },
-    { label: name ? `${opts.fresh ? 'Set' : 'Replace'} ${name}` : 'Add a secret' },
+    { label: name ? `${opts.fresh ? 'Set' : 'Replace'} ${name}` : opts.value !== undefined ? 'Keep it as a secret' : 'Add a secret' },
   )
 }
 

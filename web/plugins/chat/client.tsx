@@ -9,7 +9,7 @@ import { boxPart, focusBox, focusChat } from '@client/commands.ts'
 import { act, attempt, definePlugin, getDraft, getState, has, notice, openTask, registry, setDraft, setUI, tryAct, useChat, useDraft, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
 import { endComposition, isEcho, type Sent } from './echo.ts'
 import { partsOf, placeOutgoing, placesOf, keyOf, readNow, showsAs, type Outgoing } from '@client/outbox.ts'
-import { confirm, openMenu } from '@client/overlay.tsx'
+import { confirm, openDialog, openMenu } from '@client/overlay.tsx'
 import { AgentLine, openPicker, pickFor, pickWords, reportedPick, type Pick } from '@client/picker.tsx'
 import { attach, detach, dropOut, retry, reupload, send } from '@client/send.ts'
 import { still } from '@client/motion.ts'
@@ -40,7 +40,7 @@ import { BoxThumb, openPreview, SentThumb, sourcesOf } from './thumbs.tsx'
 import { heldStep, signOf } from './typing.ts'
 import { Jobs } from './jobs.tsx'
 import { secretDialog } from '@client/settings.tsx'
-import { secretFromBox } from './secret.ts'
+import { guardSecret, keepSecret, secretFromBox, type SecretHit } from './secret.ts'
 import { newsRow, type NewsRow } from './news.ts'
 import { cardsAfter, cardsNow, stillLoading, TRIES, wantsEarlier } from './hold.ts'
 import { onPageReturn } from '@client/viewport.ts'
@@ -1152,12 +1152,7 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
       } } : { onClose: (now: Pick) => applyPick(key, pick, now, { agent: pickWords(now).agent }) }),
     })
   }
-  const go = (wait = false) => {
-    if (getState().ui.call && !TEXT_IN_CALL) return
-    // a long paste folded into a chip goes as text, exactly as pasted, after what was typed
-    const t = joined(text, pastes.map((p) => p.text))
-    if (!t && !files?.length) return
-    if (mode === 'cant') return
+  const reallyGo = (wait: boolean, t: string) => {
     if (sg) spent.add(sg.id)
     if (mode === 'run') {
       // the command alone, first in the box: a quoted reply, files or a folded paste would go with it and it would be
@@ -1179,6 +1174,35 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
     setText('')
     setPastes(key, () => [])
     if (shared) putAway()
+  }
+  const keepInstead = (hit: SecretHit) => {
+    const keep = keepSecret(snap, thread.place, key, hit, () => {
+      setText('')
+      setPastes(key, () => [])
+    })
+    secretDialog(snap, keep.level, undefined, keep.level, keep.opts)
+  }
+  const go = (wait = false) => {
+    if (getState().ui.call && !TEXT_IN_CALL) return
+    // a long paste folded into a chip goes as text, exactly as pasted, after what was typed
+    const t = joined(text, pastes.map((p) => p.text))
+    if (!t && !files?.length) return
+    if (mode === 'cant') return
+    guardSecret(t, () => reallyGo(wait, t), (hit, sendAnyway) => {
+      openDialog(
+        (close) => (
+          <>
+            <h2>This looks like a secret</h2>
+            <p>It looks like {hit.what}. Sending it would put it in the chat log. Keep it as a secret instead?</p>
+            <div className="acts">
+              <Btn onClick={() => { close(); sendAnyway() }}>Send anyway</Btn>
+              <Btn kind="pri" onClick={() => { close(); keepInstead(hit) }}>Keep it as a secret instead</Btn>
+            </div>
+          </>
+        ),
+        { label: 'This looks like a secret' },
+      )
+    })
   }
 
   /** a suggested reply tapped: exactly its text sent at once as its own message (no keyboard comes up: its bubble takes
