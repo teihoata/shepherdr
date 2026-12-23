@@ -3,14 +3,19 @@
 // Every step runs one small Python program there (python3 is on every machine shepherdr-task runs on) through herdr-core,
 // so another machine works the same way. Only inside the space's folder: a path is relative, never "..", and a link
 // that leads out of the folder is never followed. Size limits, said plainly: here, uploads up to 100 MB; another
-// machine, up to 8 MB either way (what herdr-core carries in one call).
+// machine, uploads up to 8 MB (what herdr-core carries in one call), while files are streamed from it in chunks of
+// CHUNK bytes (and only the part a Range request asks for), so large files and videos work too.
 import type { Hub } from "./hub.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdirSync, rmSync } from "node:fs";
+import { served, span } from "./media.ts";
 
 export const LIMITS = { here: 100 * 1024 * 1024, remote: 8 * 1024 * 1024 - 64 * 1024, text: 400_000, entries: 2000 };
 const mb = (n: number) => `${Math.round(n / 1024 / 1024)} MB`;
+/** How much of a remote file one machine.exec call carries: 4 MiB of bytes is 5.3 MiB base64, safely under the
+ *  ~8 MB one-call cap. */
+export const CHUNK = 4 * 1024 * 1024;
 
 // op root rel [arg]: prints one JSON line, except "raw" (the file's bytes). Exit 3: refused (its words on stderr).
 export const HELPER = String.raw`
@@ -74,10 +79,20 @@ if op == "where":
     if not os.path.isfile(f): no("That isn't a file.")
     out({"path": f, "size": os.path.getsize(f)})
 if op == "raw":
+    # a slice of a file (offset, length); without an offset, the old whole-file read up to arg bytes
     f = real(rel)
     if not os.path.isfile(f): no("That isn't a file.")
-    if os.path.getsize(f) > int(arg): no("too big")
-    with open(f, "rb") as h: shutil.copyfileobj(h, sys.stdout.buffer)
+    size = os.path.getsize(f)
+    if len(sys.argv) > 5:
+        off, lim = int(arg), int(sys.argv[5])
+    else:
+        if size > int(arg): no("too big")
+        off, lim = 0, size
+    if off < 0 or lim < 0: no("That isn't in this space's folder.")
+    with open(f, "rb") as h:
+        h.seek(off)
+        b = h.read(lim)
+    sys.stdout.buffer.write(b)
     sys.exit(0)
 if op == "zip":
     # a folder as a zip in the temp folder, links left out; given up past the limit
@@ -143,15 +158,33 @@ no("Ask for ls, read, raw, zip, put or mv.")
 
 export type Place = { folder: string; machine: string | null };
 type Run = { code: number; out: Uint8Array; err: string; truncated?: boolean };
+/** A plain error with the HTTP status to answer with. */
+export class FileError extends Error {
+  constructor(message: string, readonly status: number) { super(message); this.name = "FileError"; }
+}
+const UNREACHABLE = 4;
 
 /** One step of the helper on the space's machine (null: here). */
 async function run(hub: Hub, p: Place, args: string[], input?: Uint8Array, timeout = 120): Promise<Run> {
-  const r = await hub.call<{ code: number; stdout: string; stderr: string; truncated?: boolean }>("machine.exec",
-    { argv: ["python3", "-c", HELPER, ...args], ...(p.machine ? { on: p.machine } : {}), timeout, ...(input ? { input: Buffer.from(input).toString("base64") } : {}) }, (timeout + 5) * 1000);
-  return { code: r.code, out: new Uint8Array(Buffer.from(r.stdout ?? "", "base64")), err: Buffer.from(r.stderr ?? "", "base64").toString("utf8").trim(), truncated: r.truncated };
+  try {
+    const r = await hub.call<{ code: number; stdout: string; stderr: string; truncated?: boolean }>("machine.exec",
+      { argv: ["python3", "-c", HELPER, ...args], ...(p.machine ? { on: p.machine } : {}), timeout, ...(input ? { input: Buffer.from(input).toString("base64") } : {}) }, (timeout + 5) * 1000);
+    return { code: r.code, out: new Uint8Array(Buffer.from(r.stdout ?? "", "base64")), err: Buffer.from(r.stderr ?? "", "base64").toString("utf8").trim(), truncated: r.truncated };
+  } catch (e) {
+    const why = p.machine ? `${p.machine} can't be reached now.` : "That didn't work on the machine the space is on.";
+    return { code: UNREACHABLE, out: new Uint8Array(), err: why };
+  }
 }
-const words = (r: Run) => (r.code === 3 && r.err ? r.err : "That didn't work on the machine the space is on.");
+const words = (r: Run) => ((r.code === 3 || r.code === UNREACHABLE) && r.err ? r.err : "That didn't work on the machine the space is on.");
 const parsed = (r: Run) => JSON.parse(Buffer.from(r.out).toString("utf8"));
+/** Why a remote helper call failed, as plain words and the response status: a refusal is 404, an unreachable machine
+ *  is 503 with a plain message, never a broken download or an unhandled error. */
+function remoteFail(p: Place, r: Run, notFound = 404): FileError {
+  if (r.code === 3) return new FileError(words(r), notFound);
+  if (r.truncated) return new FileError("The file came back cut short.", 502);
+  if (r.code === UNREACHABLE) return new FileError(words(r), 503);
+  return new FileError(p.machine ? `${p.machine} can't be reached now.` : words(r), p.machine ? 503 : 400);
+}
 
 /** A path a page names: relative to the space's folder; the helper checks it again where it runs. */
 export function relPath(v: unknown): string {
@@ -176,33 +209,119 @@ export async function read(hub: Hub, p: Place, rel: string) {
 const name = (rel: string, fallback: string) => rel.split("/").pop() || fallback;
 const disposition = (n: string, attach: boolean) => `${attach ? "attachment" : "inline"}; filename="${n.replace(/[^\x20-\x7e]|["\\]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(n)}`;
 const fail = (error: string, status = 400) => Response.json({ error }, { status });
+const bytesOf = (b: Uint8Array) => new Uint8Array(b) as Uint8Array<ArrayBuffer>;
 
-/** A file's bytes: shown (an image) or downloaded. Here it streams; another machine's comes in one piece. */
-export async function file(hub: Hub, p: Place, rel: string, download: boolean): Promise<Response> {
+/** A file of `size` bytes read on demand by `read`, answering a Range request with just that part (so a video seeks
+ *  without loading the whole file). The first piece is read before answering: if the file is gone or the machine is
+ *  unreachable, the response is a plain error rather than a 200 whose body breaks halfway. */
+export async function rangeResponse(size: number, range: string | null, head: Record<string, string>, read: (offset: number, length: number) => Promise<Uint8Array>): Promise<Response> {
+  const s = span(range, size);
+  const common = { ...head, "accept-ranges": "bytes" };
+  if (s === "bad") return new Response(null, { status: 416, headers: { ...common, "content-range": `bytes */${size}` } });
+  const start = s ? s[0] : 0, end = s ? s[1] : size - 1;
+  const length = s ? end - start + 1 : size;
+  const headers: Record<string, string> = { ...common, "content-length": String(length), ...(s ? { "content-range": `bytes ${start}-${end}/${size}` } : {}) };
+  const status = s ? 206 : 200;
+  if (length <= 0) return new Response(new Uint8Array(0), { status, headers });
+  let first: Uint8Array;
+  try { first = await read(start, Math.min(CHUNK, length)); }
+  catch (e) {
+    const err = e instanceof FileError ? e : new FileError((e as Error)?.message || "That file couldn't be read.", 503);
+    return fail(err.message, err.status);
+  }
+  if (!first.length) return fail("That file isn't there any more.", 404);
+  if (first.length > length) first = first.subarray(0, length);
+  let sent = start + first.length;
+  let done = sent > end;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytesOf(first));
+      if (done) controller.close();
+    },
+    async pull(controller) {
+      if (done) return;
+      const want = Math.min(CHUNK, end - sent + 1);
+      try {
+        let got = await read(sent, want);
+        if (!got.length) { controller.error(new Error("The file ended early.")); return; }
+        if (got.length > want) got = got.subarray(0, want);
+        controller.enqueue(bytesOf(got));
+        sent += got.length;
+        if (sent > end) { done = true; controller.close(); }
+      } catch (e) { controller.error(e instanceof Error ? e : new Error(String(e))); }
+    },
+  });
+  return new Response(body, { status, headers });
+}
+
+/** A file's bytes: shown (an image) or downloaded. Here it streams; another machine's comes in CHUNK-byte pieces,
+ *  streamed as they arrive, and a Range request reads only the piece asked for. */
+export async function file(hub: Hub, p: Place, rel: string, download: boolean, range: string | null = null): Promise<Response> {
   rel = relPath(rel);
   const n = name(rel, "file"), type = Bun.file(n).type || "application/octet-stream";
   const head = { "content-disposition": disposition(n, download), "cache-control": "no-store", "x-content-type-options": "nosniff",
     // a file is the person's own, but never a page that runs inside the app's origin
     "content-security-policy": "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'" };
-  if (!p.machine) {
-    const r = await run(hub, p, ["where", p.folder, rel], undefined, 30);
-    if (r.code !== 0) return fail(words(r), 404);
-    return new Response(Bun.file(parsed(r).path), { headers: { ...head, "content-type": type } });
+  const r = await run(hub, p, ["where", p.folder, rel], undefined, 30);
+  if (r.code !== 0) {
+    const e = p.machine ? remoteFail(p, r) : new FileError(words(r), 404);
+    return fail(e.message, e.status);
   }
-  const r = await run(hub, p, ["raw", p.folder, rel, String(LIMITS.remote)], undefined, 120);
-  if (r.code === 3 && r.err === "too big") return fail(`Files from another machine can be at most ${mb(LIMITS.remote)}.`, 413);
-  if (r.code !== 0 || r.truncated) return fail(words(r), 404);
-  return new Response(r.out as Uint8Array<ArrayBuffer>, { headers: { ...head, "content-type": type } });
+  if (!p.machine) return served(Bun.file(parsed(r).path), type, range, head);
+  const size = Number(parsed(r).size);
+  if (!Number.isFinite(size) || size < 0) return fail("That isn't a file.", 404);
+  return rangeResponse(size, range, { ...head, "content-type": type }, async (offset, length) => {
+    const got = await run(hub, p, ["raw", p.folder, rel, String(offset), String(length)], undefined, 120);
+    if (got.code !== 0 || got.truncated) throw remoteFail(p, got);
+    return got.out;
+  });
+}
+
+// a file outside a space folder (a chat's attachment on another machine): its size, then any slice of its bytes
+const PATH_HELPER = String.raw`
+import os, sys
+op, p = sys.argv[1], os.path.expanduser(sys.argv[2])
+if op == "size":
+    if not os.path.isfile(p): sys.exit(2)
+    print(os.path.getsize(p))
+    sys.exit(0)
+with open(p, "rb") as f:
+    f.seek(int(sys.argv[3]))
+    sys.stdout.buffer.write(f.read(int(sys.argv[4])))
+`;
+
+/** Another machine's arbitrary file, streamed in pieces with Range support; a machine that can't be reached or a
+ *  missing file comes back as a plain error, never a broken download. */
+export async function remotePathFile(hub: Hub, machine: string, at: string, type: string, range: string | null, headers: Record<string, string>): Promise<Response> {
+  const exec = async (argv: string[], timeout = 30) => {
+    try { return await hub.call<{ code: number; stdout?: string; stderr?: string; truncated?: boolean }>("machine.exec", { on: machine, argv, timeout }, (timeout + 5) * 1000); }
+    catch { return null; }
+  };
+  const info = await exec(["python3", "-c", PATH_HELPER, "size", at]);
+  if (!info) return fail(`${machine} can't be reached now.`, 503);
+  if (info.code === 2) return fail("not found", 404);
+  if (info.code !== 0) return fail(`${machine} can't be reached now.`, 503);
+  const size = Number(Buffer.from(info.stdout ?? "", "base64").toString("utf8").trim());
+  if (!Number.isFinite(size) || size < 0) return fail("not found", 404);
+  return rangeResponse(size, range, { ...headers, "content-type": type }, async (offset, length) => {
+    const got = await exec(["python3", "-c", PATH_HELPER, "raw", at, String(offset), String(length)]);
+    if (!got || got.code === 2) throw new FileError("not found", 404);
+    if (got.code !== 0 || got.truncated) throw new FileError(`${machine} can't be reached now.`, 503);
+    return new Uint8Array(Buffer.from(got.stdout ?? "", "base64"));
+  });
 }
 
 /** A folder as a zip (links and .git left out). */
 export async function zip(hub: Hub, p: Place, rel: string): Promise<Response> {
   rel = relPath(rel);
   const n = `${name(rel, p.folder.split("/").filter(Boolean).pop() ?? "folder")}.zip`;
-  const cap = p.machine ? LIMITS.remote : 4 * 1024 * 1024 * 1024;
+  const cap = 4 * 1024 * 1024 * 1024;
   const r = await run(hub, p, ["zip", p.folder, rel, String(cap)], undefined, 300);
-  if (r.code === 3 && r.err === "too big") return fail(p.machine ? `A folder from another machine can be at most ${mb(LIMITS.remote)}.` : "That folder is over 4 GB.", 413);
-  if (r.code !== 0) return fail(words(r), 404);
+  if (r.code === 3 && r.err === "too big") return fail("That folder is over 4 GB.", 413);
+  if (r.code !== 0) {
+    const e = p.machine ? remoteFail(p, r) : new FileError(words(r), 404);
+    return fail(e.message, e.status);
+  }
   const at: string = parsed(r).path;
   const head = { "content-disposition": disposition(n, true), "content-type": "application/zip", "cache-control": "no-store" };
   const gone = () => run(hub, p, ["rmzip", p.folder, "", at], undefined, 30).catch(() => null);
@@ -211,10 +330,11 @@ export async function zip(hub: Hub, p: Place, rel: string): Promise<Response> {
     const body = Bun.file(at).stream().pipeThrough(new TransformStream({ flush: () => { void gone(); } }));
     return new Response(body, { headers: head });
   }
-  const c = await hub.call<{ code: number; stdout: string; truncated?: boolean }>("machine.exec", { on: p.machine, argv: ["cat", "--", at], timeout: 120 }, 125_000).catch(() => null);
-  void gone();
-  if (!c || c.code !== 0 || c.truncated) return fail(`A folder from another machine can be at most ${mb(LIMITS.remote)} zipped.`, 413);
-  return new Response(new Uint8Array(Buffer.from(c.stdout, "base64")), { headers: head });
+  // another machine's zip is streamed in chunks too (read there, sent as it is read, then removed)
+  const res = await remotePathFile(hub, p.machine, at, "application/zip", null, head);
+  if (res.status !== 200 || !res.body) { void gone(); return res; }
+  const body = res.body.pipeThrough(new TransformStream({ flush: () => { void gone(); } }));
+  return new Response(body, { status: 200, headers: res.headers });
 }
 
 /** A file dropped on a folder. { exists } when one by that name is there (the page asks, then sends replace). */

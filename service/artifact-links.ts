@@ -3,7 +3,10 @@
 /** What every artifact page runs first (a YouTube link took over the frame and left a dead grey panel): a
  *  tap on a link to another site, or to the app itself, never moves the frame; it asks the app, which opens another
  *  site in a new tab (unsandboxed, so the site works) and its own links (an artifact, a task, a space) in place. Links
- *  inside the artifact (its anchors, its other pages and files) go on as they were. It also tells the app that a page
+ *  inside the artifact (its anchors, its other pages and files) go on as they were. A link to the artifact's own file
+ *  that asks to open in a new tab or to save (target="_blank" or the download attribute, both of which a sandboxed
+ *  frame handles poorly) asks the app instead ("file", with save true for a download and an optional name), so the app
+ *  opens or saves that own file cleanly. It also tells the app that a page
  *  of the artifact is showing ("page"), as it starts and again on its load, so a frame that ends on a page it can't
  *  show (no word near its load) gets a calm notice instead. Caught on the document as it starts, so links the page's own script makes
  *  are caught too.
@@ -29,10 +32,12 @@ export const LINKS_JS = `(function(){if(window.parent===window)return;var S=func
   + `try{u=new URL(f.getAttribute("action")||"",document.baseURI)}catch(x){return}var t=f.getAttribute("target");`
   + `if(inside(u)&&(!t||t==="_self"))e.preventDefault()});`
   + `document.addEventListener("click",function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;`
-  + `var t=e.target,a=t&&t.closest?t.closest("a[href]"):null;if(!a||a.hasAttribute("download"))return;`
+  + `var t=e.target,a=t&&t.closest?t.closest("a[href]"):null;if(!a)return;`
   + `var h=a.getAttribute("href");if(!h||h.charAt(0)==="#")return;var u;try{u=new URL(h,document.baseURI)}catch(x){return}`
   + `if(u.protocol!=="http:"&&u.protocol!=="https:")return;`
-  + `if(inside(u)){if(!a.target||a.target==="_self")S({shepherdr:"inside"});return}`
+  + `if(inside(u)){var d=a.hasAttribute("download"),n=a.target==="_blank";`
+  + `if(d||n){e.preventDefault();var m={shepherdr:"file",href:u.href,save:d};if(d&&a.getAttribute("download"))m.name=a.getAttribute("download");S(m);return}`
+  + `if(!a.target||a.target==="_self")S({shepherdr:"inside"});return}`
   + `e.preventDefault();S({shepherdr:"link",href:u.href})},true)})();`;
 
 /** An artifact's HTML with LINKS_JS first: in its head, else after <html>, else after the doctype (never before it,

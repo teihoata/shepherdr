@@ -78,6 +78,9 @@ x,y,w,h`. A short clip (`<video controls src="flow.mp4">`) beats a GIF.
 
 ## Answers and notes
 
+A link to the artifact's own file with `target="_blank"` opens it in a new tab, and one with
+`download` saves it; the app handles both outside the frame's sandbox.
+
 The page can send the person's answer back to you: a button, a choice, a form.
 
 ```html

@@ -38,7 +38,7 @@ import { act, findMachines, hc as hcRun } from "./actions.ts";
 import { analyticsAction, howOf, noteVersion, record as note } from "./analytics.ts";
 import { AgentWatch } from "./watch.ts";
 import { Compat, activity, newsKey, placeKey } from "./compat.ts";
-import { keep, served as fileResponse, smaller } from "./media.ts";
+import { SAFE, served as fileResponse, smaller } from "./media.ts";
 import { Asks } from "./asks.ts";
 import { Jobs } from "./jobs.ts";
 import { terminalBridge } from "./terminal.ts";
@@ -1064,17 +1064,9 @@ const server = Bun.serve<{ who: string }>({
       const named: Record<string, string> = url.searchParams.get("download") ? { "content-disposition": `attachment; filename="${at.split("/").pop()!.replace(/"/g, "")}"` } : {};
       const range = req.headers.get("range"), type = Bun.file(at).type || "application/octet-stream";
       if (on) {
-        // a chat on another machine (one this machine serves the web app for): the file there, through herdr-core; kept
-        // a little while, as a player asks for it part by part (service/media.ts)
-        const k = `${on}\0${at}`;
-        let bytes = keep(k);
-        if (!bytes) {
-          const argv = at.startsWith("~/") ? ["sh", "-c", 'cat -- "$HOME/$1"', "cat", at.slice(2)] : ["cat", "--", at];
-          const r = await hub.call<{ code: number; stdout: string; truncated?: boolean }>("machine.exec", { on, argv, timeout: 30 }, 35_000).catch(() => null);
-          if (!r || r.code !== 0 || r.truncated) return json({ error: "not found" }, 404);
-          bytes = keep(k, new Uint8Array(Buffer.from(r.stdout, "base64")))!;
-        }
-        return fileResponse(new Blob([bytes as Uint8Array<ArrayBuffer>]), type, range, named);
+        // a chat on another machine (one this machine serves the web app for): read there in chunks, streaming only
+        // the Range part a player asks for; a machine asleep or unreachable is a plain 503, never a broken download
+        return await files.remotePathFile(hub, on, at, type, range, { ...SAFE, "cache-control": "private, max-age=3600", ...named });
       }
       // a big picture's thumbnail, a video's still (made here once: service/media.ts); the file itself when it has none
       const small = url.searchParams.get("thumb") ? await smaller(at, "thumb") : url.searchParams.get("poster") ? await smaller(at, "poster") : null;
@@ -1194,7 +1186,7 @@ const server = Bun.serve<{ who: string }>({
       try {
         if (req.method === "GET" && what === "ls") return json(await files.list(hub, at, rel));
         if (req.method === "GET" && what === "read") return json(await files.read(hub, at, rel));
-        if (req.method === "GET" && what === "file") return await files.file(hub, at, rel, url.searchParams.get("download") === "1");
+        if (req.method === "GET" && what === "file") return await files.file(hub, at, rel, url.searchParams.get("download") === "1", req.headers.get("range"));
         if (req.method === "GET" && what === "zip") return await files.zip(hub, at, rel);
         if (req.method === "POST" && what === "put") {
           const form = await req.formData().catch(() => null), f = form?.get("file");

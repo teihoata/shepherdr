@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { onFrameSaid, spotOf } from './client.tsx'
+import { onFrameSaid, ownFileOf, spotOf } from './client.tsx'
 
 // A link to another site in an artifact took over its frame and left a dead grey panel. The page's link catcher tells
 // the app instead; the panel and the full-screen view (one Page) open another site in a new tab and the app's own
@@ -41,4 +41,19 @@ test('a pin is only a spot the page said, kept inside the page', () => {
   expect(spotOf({ shepherdr: 'spot', x: Number.NaN, y: 0.5 })).toBeNull()
   expect(spotOf({ shepherdr: 'page' })).toBeNull()
   expect(spotOf(null)).toBeNull()
+})
+
+// An artifact page can ask the app to open or save one of its own files: only URLs under that artifact version's
+// own page address, same origin, are accepted.
+test("an artifact's own file can be opened or saved by the app, never another site or artifact", () => {
+  const base = 'https://box.example.ts.net/shepherdr/api/artifacts/plan-1a2b/v/2/k/abcdefghijklmnopqrstuvwx/page/'
+  expect(ownFileOf({ shepherdr: 'file', href: base + 'report.pdf', save: true }, HERE, 'plan-1a2b', 2)).toEqual({ href: base + 'report.pdf', save: true, name: 'report.pdf' })
+  expect(ownFileOf({ shepherdr: 'file', href: base + 'report.pdf', save: true, name: 'Final report.pdf' }, HERE, 'plan-1a2b', 2)).toEqual({ href: base + 'report.pdf', save: true, name: 'Final report.pdf' })
+  expect(ownFileOf({ shepherdr: 'file', href: base + 'clip.mp4', save: false }, HERE, 'plan-1a2b', 2)).toEqual({ href: base + 'clip.mp4', save: false, name: 'clip.mp4' })
+  expect(ownFileOf({ shepherdr: 'file', href: base + 'clip.mp4' }, HERE, 'plan-1a2b', 2)?.save).toBe(false)
+  expect(ownFileOf({ shepherdr: 'file', href: base + 'clip.mp4', save: true, name: '../../../x' }, HERE, 'plan-1a2b', 2)?.name).toBe('......x')
+  for (const d of [{ shepherdr: 'file', href: 'https://elsewhere.test/x', save: true },
+    { shepherdr: 'file', href: 'https://box.example.ts.net/shepherdr/api/artifacts/plan-1a2b/v/1/k/abcdefghijklmnopqrstuvwx/page/x', save: true },
+    { shepherdr: 'file', href: 'https://box.example.ts.net/shepherdr/api/artifacts/other-0000/v/2/k/abcdefghijklmnopqrstuvwx/page/x', save: true },
+    { shepherdr: 'link', href: base + 'x' }, null]) expect(ownFileOf(d, HERE, 'plan-1a2b', 2)).toBeNull()
 })
