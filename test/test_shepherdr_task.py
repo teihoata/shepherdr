@@ -2443,6 +2443,33 @@ class NewWorktrees(unittest.TestCase):
         self.write_settings({"everywhere": {"tasks": {"branch": "feat/x"}}})
         self.assertEqual(self.new_worktree(self.task("Fix login"))[0]["branch"], "task/fix-login")
 
+    def test_a_done_tasks_deleted_branch_does_not_block_the_name(self):
+        self.task("Fix login", state="done", branch="task/fix-login")
+        t, _ = self.new_worktree(self.task("Fix login"))
+        self.assertEqual(t["branch"], "task/fix-login")
+        # a done task's branch that still exists in git still takes the name
+        self.task("Kept", state="done", branch="task/kept")
+        self.git(self.main, "branch", "task/kept")
+        t2, _ = self.new_worktree(self.task("Kept"))
+        self.assertEqual(t2["branch"], "task/kept-2")
+
+    def test_more_than_a_hundred_taken_names_never_collide(self):
+        taken = ["task/check-base"] + [f"task/check-base-{n}" for n in range(2, 101)]
+        for name in taken:
+            self.task("Check base", state="working", branch=name)
+        t = self.task("Check base")
+        self.assertEqual(self.launch.branch_for(self.store, t), "task/check-base-101")
+        self.assertNotIn(t["branch"], taken)
+
+    def test_schedule_runs_get_unique_branch_names(self):
+        names = []
+        for _ in range(105):
+            t = self.task("Morning check", automation="a1")
+            names.append(self.launch.branch_for(self.store, t))
+        self.assertEqual(len(set(names)), 105)
+        self.assertEqual(names[0], "task/morning-check-1")
+        self.assertEqual(names[-1], "task/morning-check-105")
+
     def test_pattern_problems(self):
         problem = self.settings.branch_pattern_problem
         for ok in ("", "task/{n}-{slug}", "{key}", "users/me/{key}-{slug}", "feat/{slug}"):
