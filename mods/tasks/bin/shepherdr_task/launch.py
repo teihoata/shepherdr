@@ -906,7 +906,7 @@ def branch_taken(s, t, name):
     """Who has branch `name` already: another task here, this repo, or its remote (asked now when
     it answers within seconds, else as git last fetched it). None: it's free."""
     for o in s.data.get("tasks") or []:
-        if o is not t and o.get("branch") == name:
+        if o is not t and o.get("branch") == name and o.get("state") != "done":
             return f"the task {s.name(o)} already uses it"
     main = s.loc["folder"]
     if git(main, "show-ref", "--verify", "--quiet", f"refs/heads/{name}")[0]:
@@ -964,10 +964,14 @@ def branch_for(s, task):
     if branch_problem(s.loc["folder"], name):
         pattern = BRANCH_PATTERN
         name = BRANCH_PATTERN.replace("{slug}", words)
+    if task.get("automation") and "{n}" not in pattern and "{key}" not in pattern:
+        # A schedule's runs all have its title: each run's own task number keeps its branch its own,
+        # so recurring runs never collide on one name.
+        name = f"{name}-{task['id']}"
     if "{n}" in pattern or "{key}" in pattern:
         return name
     base, n = name, 1
-    while branch_taken(s, task, name) and n < 100:
+    while branch_taken(s, task, name):
         n += 1
         name = f"{base}-{n}"
     task["branch"] = name
