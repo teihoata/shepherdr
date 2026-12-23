@@ -169,6 +169,15 @@ test("another app's window on the same host doesn't quiet it; a test alert shows
   expect(t.shown.length).toBe(1)
 })
 
+test("a Needs your hands alert opens its Screen full screen and takes it over on tap", async () => {
+  const w = worker(() => ({ status: 200, body: { ok: true } }))
+  const url = './?place=sp1&task=HERD-5&pane=screen&screen=task%3AHERD-5&full=1&take=1'
+  await w.push({ title: 'HERD-5 · Needs you', body: 'Sign in to the shop', tag: 'HERD-5', waits: true, url, take: { key: 'task:HERD-5' } })
+  await w.click('')
+  expect(w.opened).toEqual([`${SCOPE}?place=sp1&task=HERD-5&pane=screen&screen=task%3AHERD-5&full=1&take=1`])
+  expect(w.posted).toEqual([{ url: `${SCOPE}api/action`, headers: { 'content-type': 'application/json', 'x-shepherdr': '1' }, body: { type: 'screen', key: 'task:HERD-5', op: 'take' } }])
+})
+
 test('Restart all on a restart alert starts the stopped Assistants again (#1545)', async () => {
   const w = worker(() => ({ status: 200, body: { ok: true, started: 2 } }))
   await w.push({ title: 'vm-a · Not back after the restart', body: 'The machine\'s restart stopped shop, docs.', tag: 'alert:a1', actions: [{ action: 'restart-all', title: 'Restart all' }], restart: { alert: 'a1' } })

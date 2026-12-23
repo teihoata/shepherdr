@@ -166,10 +166,11 @@ function del(t: Task) {
   })
 }
 
-/** A task's menu, on its row and in its thread: in its thread first Terminal and Screen (its header has no buttons for
- *  them); Reply in chat (in the space's chat, SHEP-415), Open task, Show in #space, Show screen, Move to (only before it has started), Mark as done, Rename,
- *  Stop, then Archive and Delete. In its thread, View as terminal / View as chat follows Terminal and Screen below a line:
- *  it changes this chat's view rather than opening one beside it. */
+/** A task's menu, on its row and in its thread: in its thread first Terminal and Screen (its header has no Terminal
+ *  button; Screen also shows one there while its agent has a browser or desktop open); Reply in chat (in the space's
+ *  chat, SHEP-415), Open task, Show in #space, Show screen, Move to (only before it has started), Mark as done,
+ *  Rename, Stop, then Archive and Delete. In its thread, View as terminal / View as chat follows Terminal and Screen
+ *  below a line: it changes this chat's view rather than opening one beside it. */
 export function taskMenu(anchor: Element, t: Task, where: 'row' | 'thread') {
   const rows = taskRows(t, where)
   if (rows) openMenu(anchor, rows, { label: t.name })

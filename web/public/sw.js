@@ -1,5 +1,6 @@
 // Shepherdr's service worker: shows push alerts, keeps the app icon's count and opens the app on the card an alert is
-// about. With the app on screen, an alert shows nothing: the server already skips this device then, and this catches
+// about (a Needs your hands alert opens its thread's Screen full screen, and takes the screen over as it is tapped).
+// With the app on screen, an alert shows nothing: the server already skips this device then, and this catches
 // the rest. One alert per task: a task's newer alert takes its old one's place (its tag), and alerts about what no
 // longer waits on you is replaced quietly. Where alerts have buttons (Android and so a Wear OS watch, desktop Chrome),
 // one button does the thing from there (SHEP-243): a card's first choice answers it, Accept accepts a Ready task as the Tasks panel
@@ -92,7 +93,7 @@ self.addEventListener('push', (e) => {
           ...(a.resolved ? { silent: true } : {}),
           icon: 'icon-192.png?v=2',
           badge: 'badge-96.png?v=2',
-          data: { url: a.url || './', waits: !!a.waits, resolved: !!a.resolved, answer: a.answer, accept: a.accept, reply: a.reply, restart: a.restart },
+          data: { url: a.url || './', waits: !!a.waits, resolved: !!a.resolved, answer: a.answer, accept: a.accept, reply: a.reply, restart: a.restart, ...(a.take ? { take: a.take } : {}) },
         }
         const actions = fit(a.actions)
         if (actions.length) options.actions = actions
@@ -162,6 +163,8 @@ self.addEventListener('notificationclick', (e) => {
   n.close()
   const then = (p) => e.waitUntil(p.then(refresh))
   if (e.action === 'later') return
+  // Needs your hands: open its Screen at once and take it over from the lock screen, before the page has loaded
+  if (!e.action && d.take?.key) return then(Promise.all([open(d.url), act({ type: 'screen', key: d.take.key, op: 'take' })]))
   if (e.action === 'accept' && d.accept) return then(act({ type: 'accept', task: d.accept.task }).then((r) => said(n, r, 'Done ✓', n.body)))
   if (e.action === 'restart-all' && d.restart) return then(act({ type: 'restart-all', alert: d.restart.alert }).then((r) => said(n, r, 'Restarting ✓', n.body)))
   if (/^\d+$/.test(e.action) && d.answer)

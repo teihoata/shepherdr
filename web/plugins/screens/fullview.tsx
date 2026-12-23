@@ -112,7 +112,10 @@ export function Surface({ remote, drive, view, setView, box, onBlocked, spot, ty
           return
         }
         stopHold()
-        run(g.current.up(e.pointerId, performance.now(), c))
+        const acts = g.current.up(e.pointerId, performance.now(), c)
+        run(acts)
+        // a tap on the picture while driving brings up the phone's keyboard, typing into the remote screen
+        if (c.drive && acts.some((a) => a.t === 'click')) typing.current?.focus({ preventScroll: true })
       }}
       onPointerCancel={() => { stopHold(); run(g.current.cancel()) }}
     />

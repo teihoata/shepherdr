@@ -615,17 +615,27 @@ class TestsOnAThrowawayHome(unittest.TestCase):
 
 
 class TerminalAndScreenInMenus(unittest.TestCase):
-    """Terminal and Screen are rows of the space's name menu and the task's ⋯ menu, never header buttons."""
+    """Terminal and Screen are rows of the space's name menu and the task's ⋯ menu; Screen also has a header button
+    while the agent has a browser or desktop open, and Terminal stays out of the headers."""
 
     def src(self, name):
         with open(os.path.join(ROOT, 'web', 'plugins', name, 'client.tsx')) as f:
             return f.read()
 
-    def test_no_header_buttons(self):
-        for name in ('terminal', 'screens'):
-            s = self.src(name)
-            self.assertNotIn('reg.header.push', s, name)
-            self.assertNotIn('reg.taskHeader.push', s, name)
+    def test_terminal_stays_out_of_the_headers(self):
+        s = self.src('terminal')
+        self.assertNotIn('reg.header.push', s)
+        self.assertNotIn('reg.taskHeader.push', s)
+
+    def test_screen_header_button_and_menus(self):
+        sc = self.src('screens')
+        self.assertIn('reg.header.push', sc)
+        self.assertIn('reg.taskHeader.push', sc)
+        with open(os.path.join(ROOT, 'web', 'plugins', 'screens', 'header.tsx')) as f:
+            self.assertIn('screenButton', f.read())
+        with open(os.path.join(ROOT, 'web', 'plugins', 'screens', 'menu.ts')) as f:
+            self.assertIn('hasScreen', f.read())
+        self.assertEqual(sc.count('screenRow(getState().ui'), 2)
 
     def test_rows_in_both_menus(self):
         t, sc = self.src('terminal'), self.src('screens')
