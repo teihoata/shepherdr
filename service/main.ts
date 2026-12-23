@@ -57,7 +57,7 @@ import { RemoteCalls, hubExec } from "./mcp/remote.ts";
 import { CallIndex } from "./mcp/records.ts";
 import { TaskLogs } from "./task-logs.ts";
 import { Settings, onWritten, PUSH, pushBody, readSettings } from "./settings.ts";
-import { Secrets, SecretsHome, secretValue } from "./secrets.ts";
+import { Secrets, SecretsHome, secretCardFor, secretValue } from "./secrets.ts";
 import { Agents } from "./agents.ts";
 import { Updates } from "./agent-update.ts";
 import { Machines } from "./machines.ts";
@@ -863,10 +863,9 @@ async function doAction(body: any): Promise<Response> {
     // a value goes straight to the vault (shepherdr-secret set, from stdin); the agent hears its name only
     try {
       // the asking agent by the card's own id: a task's ask shows in its Assistant's chat too, whose chat isn't the asker's
-      const asker = body.card && typeof body.card.id === "string" ? secrets.asks().find((a) => a.id === body.card.id)?.address : undefined;
-      const tell = String(body.card?.id ?? "").startsWith("secret-offer:");
-      const card = body.card && typeof body.card.chat === "string" ? { address: asker ?? compat.addrOf(body.card.chat) ?? "", tell } : undefined;
-      if (card && !card.address) throw new Error("That agent isn't here any more.");
+      const found = secretCardFor(body.card, secrets.asks(), (chat) => compat.addrOf(chat));
+      if (found?.required && !found.address) throw new Error("That agent isn't here any more.");
+      const card = found ? { address: found.address, tell: found.tell } : undefined;
       await secrets.keep(body.level, body.name, typeof body.value === "string" ? body.value : null, card);
       if (body.name === "ELEVENLABS_API_KEY") forgetKey();
       await refreshSecrets();

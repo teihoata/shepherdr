@@ -78,6 +78,23 @@ function scope(level: string): { args: string[]; words: string } {
   throw new Error("Not a place a secret can be kept.");
 }
 
+/** Who a secret action's card tells: an asking agent by its card id, else the agent in the chat (never a finished log).
+ *  A secret given from the chat box's + menu (tell: true, no card id) is kept even when no agent is running: no one to
+ *  tell, but it is still kept for its space. Ask cards and plain-word offers still need an agent to reach. */
+export function secretCardFor(
+  card: { chat?: unknown; id?: unknown; tell?: unknown } | undefined,
+  asks: { id: string; address: string }[],
+  addrOf: (chat: string) => string | null,
+): { address: string; tell: boolean; required: boolean } | undefined {
+  if (!card || typeof card.chat !== "string") return undefined;
+  const ask = typeof card.id === "string" ? asks.find((a) => a.id === card.id)?.address : undefined;
+  const tell = card.tell === true || String(card.id ?? "").startsWith("secret-offer:");
+  const fromBox = card.tell === true && !card.id;
+  const chat = addrOf(card.chat);
+  const address = ask ?? (chat && !chat.startsWith("log:") ? chat : undefined) ?? "";
+  return { address, tell, required: !fromBox };
+}
+
 /** A secret ask that closed without the person keeping or declining it (its agent withdrew it with shepherdr-secret
  *  cancel, its terminal is gone, or its task finished): a quiet "No longer needed" line where it was asked. */
 export type SecretEnd = { id: string; address: string; name: string; why: string; at: number; how: string };
@@ -194,7 +211,7 @@ export class Secrets {
       await this.hub.send(a.address, keptLine(name, s.words, vault));
       told.add(a.address);
     }
-    if (card?.tell && !told.has(card.address)) await this.hub.send(card.address, keptLine(name, s.words, vault));
+    if (card?.tell && card.address && !told.has(card.address)) await this.hub.send(card.address, keptLine(name, s.words, vault));
   }
 }
 

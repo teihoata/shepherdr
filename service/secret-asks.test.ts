@@ -5,7 +5,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NO_LONGER, Secrets } from "./secrets.ts";
+import { NO_LONGER, secretCardFor, Secrets } from "./secrets.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "secret-asks-"));
 const log = join(dir, "hc.log");
@@ -90,6 +90,17 @@ test("an ask that comes back (a link that dropped) opens again; nothing closes w
   await s.sweep();
   expect(s.endsOf("t1")).toEqual([]);
   expect(s.asks().map((x) => x.name).sort()).toEqual(["API_KEY", "SLACK_CLIENT_SECRET"]);
+});
+
+test("a secret given from the chat box's + menu tells the chat's agent; none running means none to tell, still kept", () => {
+  const chat = (key: string) => (key === "p::sp1" ? "t1" : key === "T-1/worker" ? "log:|claude|/x" : null);
+  expect(secretCardFor({ chat: "p::sp1", tell: true }, [], chat)).toEqual({ address: "t1", tell: true, required: false });
+  expect(secretCardFor({ chat: "p::sp2", tell: true }, [], chat)).toEqual({ address: "", tell: true, required: false });
+  expect(secretCardFor({ chat: "T-1/worker", tell: true }, [], chat)).toEqual({ address: "", tell: true, required: false });
+  // an ask card or a plain-word offer still needs its agent, and the asker wins over the chat it shows in
+  expect(secretCardFor({ chat: "p::sp1", id: "secret:t9:API_KEY" }, [{ id: "secret:t9:API_KEY", address: "t9" }], chat)).toEqual({ address: "t9", tell: false, required: true });
+  expect(secretCardFor({ chat: "p::sp2", id: "secret-offer:t1:API_KEY" }, [], chat)).toEqual({ address: "", tell: true, required: true });
+  expect(secretCardFor(undefined, [], chat)).toBeUndefined();
 });
 
 test("the moments and the ended asks outlive a restart of the service", async () => {

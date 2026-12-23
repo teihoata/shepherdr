@@ -1382,7 +1382,7 @@ export type Action =
   | { type: 'react'; chat: string; message: string; emoji: string }
   /** a secret kept at a level (all, m:<machine>, p:<machine>:<space>), or removed (null); kept on the main machine, so
       it names no chat or place to be passed on by. card: the agent's ask it answers, told once it is kept */
-  | { type: 'secret'; level: string; name: string; value: string | null; card?: { chat: string; id: string } }
+  | { type: 'secret'; level: string; name: string; value: string | null; card?: { chat: string; id?: string; tell?: boolean } }
   /** the main machine kept a secret an agent asked for: its card says so, and its agent is told (no value) */
   | { type: 'secret-saved'; chat: string; card: string; name: string; level: string }
   /** fromAlert: a notification's button, which answers only the card the chat still waits on (an old alert's can't

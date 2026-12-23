@@ -72,24 +72,44 @@ test("no button once kept or declined, or while a masked card for it is open", (
   expect(offersFor([ask("a")], [{ address: "t1", name: "STRIPE_API_KEY" }])).toEqual([null]);
 });
 
-test("saving from the button tells the agent by name, though it has no ask label", async () => {
+/** a scratch vault: no record of another machine keeping the secrets (CORE), and an hc that refuses: never forwarded to a
+ *  real vault */
+async function scratchVault() {
   const dir = mkdtempSync(join(tmpdir(), "plain-secrets-"));
-  // no record of another machine keeping the secrets (CORE), and an hc that refuses: never forwarded to a real vault
   writeFileSync(join(dir, "hc"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const env = { SHEPHERDR_HOME: dir, SHEPHERDR_SECRET_VAULT: join(dir, "vault.json"), SHEPHERDR_SECRET_CORE: dir, PATH: `${dir}:${process.env.PATH}` };
   const was = Object.keys(env).map((k) => [k, process.env[k]] as const);
   Object.assign(process.env, env);
+  const { Secrets } = await import("./secrets.ts");
+  const sent: string[] = [];
+  const s = new Secrets({ terminals: new Map(), async send(a: string, t: string) { sent.push(`${a}: ${t}`); } } as any, () => ({ count: 0, remote: false }), null);
+  const close = () => {
+    for (const [k, v] of was) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    rmSync(dir, { recursive: true, force: true });
+  };
+  return { env, s, sent, close };
+}
+
+test("saving from the button tells the agent by name, though it has no ask label", async () => {
+  const { env, s, sent, close } = await scratchVault();
   try {
-    const { Secrets } = await import("./secrets.ts");
-    const sent: string[] = [];
-    const s = new Secrets({ terminals: new Map(), async send(a: string, t: string) { sent.push(`${a}: ${t}`); } } as any, () => ({ count: 0, remote: false }), null);
     await s.keep("all", "STRIPE_API_KEY", "sk-test-not-a-real-key", { address: "t1", tell: true });
     expect(sent.length).toBe(1);
     expect(sent[0]).toStartWith('t1: <hc from="person" secret="STRIPE_API_KEY">Kept: STRIPE_API_KEY (for Everywhere).');
     expect(sent[0]).not.toContain("sk-test");
     expect(readFileSync(env.SHEPHERDR_SECRET_VAULT, "utf8")).toContain("STRIPE_API_KEY");
   } finally {
-    for (const [k, v] of was) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    rmSync(dir, { recursive: true, force: true });
+    close();
+  }
+});
+
+test("a secret given from the chat box with no running agent is kept, and nobody is told", async () => {
+  const { env, s, sent, close } = await scratchVault();
+  try {
+    await s.keep("all", "STRIPE_API_KEY", "sk-test-not-a-real-key", { address: "", tell: true });
+    expect(sent).toEqual([]);
+    expect(readFileSync(env.SHEPHERDR_SECRET_VAULT, "utf8")).toContain("STRIPE_API_KEY");
+  } finally {
+    close();
   }
 });
