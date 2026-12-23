@@ -142,7 +142,14 @@ def pr_news(s, t, v, report):
     green = bool(checks) and not failed and all((c.get("conclusion") or c.get("state") or "").upper() in ("SUCCESS", "NEUTRAL", "SKIPPED") for c in checks)
     news_checks = failed if mark and mark != w.get("failed") else []
     w["failed"] = mark or (None if green else w.get("failed"))
-    all_c = pr_comments(pr["repo"], pr["number"])
+    all_c = None
+    updated = v.get("updatedAt")
+    # Reviews and comments are three more GitHub API calls: ask only when the pull request's
+    # updatedAt moved (or on the first look, or when GitHub didn't give one).
+    if not updated or w.get("updated") != updated:
+        all_c = pr_comments(pr["repo"], pr["number"])
+        if all_c is not None and updated:
+            w["updated"] = updated
     fresh = []
     if all_c is not None:
         seen = set(w.get("seen") or [])

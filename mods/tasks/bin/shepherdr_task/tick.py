@@ -287,6 +287,13 @@ def facts(s, t, report):
 PR_OPEN_EVERY = 3 * 60000  # how often a Working task's branch is looked up for a pull request its agent opened
 
 
+def agent_alive(s, t):
+    """Whether a Working task has a running agent now (not stopped, crashed or never started)."""
+    if t.get("stopped_by"):
+        return False
+    return any(agent_running(detail(k)) for k in live_agents(s.key(t)))
+
+
 def seen_pr(s, t):
     """#1176: a Working task's pull request its agent opened before ready: kept as pr_seen ({number, url, repo}), so
     the task page shows its number and its Pull request tab from then on (ready adopts it as the task's own pr)."""
@@ -298,6 +305,8 @@ def seen_pr(s, t):
         return
     t["pr_looked"] = now()
     s.dirty = True
+    if not agent_alive(s, t):
+        return  # no agent at work (stopped or never started): no GitHub lookup for a branch it isn't pushing
     repo = github(s)
     found = answer("branch", repo, t["branch"]) if repo else None
     found = pr_for_branch(t, repo) if found is _ASK else found
@@ -434,7 +443,7 @@ def prefetch(s):
             if pr.get("number") and pr.get("repo") and now() - pr.get("checked", 0) >= PR_EVERY:
                 asks.append(json.loads(json.dumps(t)))
         elif t["state"] == "running" and t.get("mode") == "worktree" and t.get("branch") \
-                and now() - t.get("pr_looked", 0) >= PR_OPEN_EVERY:
+                and now() - t.get("pr_looked", 0) >= PR_OPEN_EVERY and agent_alive(s, t):
             asks.append(json.loads(json.dumps(t)))
     if not asks:
         return {}
@@ -456,7 +465,9 @@ def prefetch(s):
             w = pr.get("watch") or {}
             if t["state"] == "ready" and v.get("state") == "OPEN" and (
                     w.get("since") != (t.get("ready_at") or 0) or now() - (w.get("checked") or 0) >= PR_NEWS_EVERY):
-                found[("comments",) + key] = ghnews_mod.pr_comments(pr["repo"], pr["number"])
+                updated = v.get("updatedAt")
+                if not updated or w.get("since") != (t.get("ready_at") or 0) or w.get("updated") != updated:
+                    found[("comments",) + key] = ghnews_mod.pr_comments(pr["repo"], pr["number"])
     return found
 
 

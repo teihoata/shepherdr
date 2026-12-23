@@ -13,13 +13,88 @@ from .after_accept import start as after_accept
 
 # ---- GitHub ---------------------------------------------------------------------------------
 
+# ---- a shared GitHub rate-limit pause -------------------------------------------------------
+# GitHub's 5,000/hr limit and its secondary limits are per account: every background poll on this
+# machine (including separate tick processes) shares one pause-until timestamp, so a limit hit stops
+# all of them cleanly instead of hammering GitHub again on every tick.
+RATE_LIMIT_PAUSE_MS = 10 * 60000  # cooldown when GitHub's answer has no reset time
+RATE_LIMIT_MAX_MS = 60 * 60000    # never pause further than this, even if a reset time says so
+PAUSE_NAME = ".github-pause.json"
+_RATE_MARKS = ("rate limit exceeded", "secondary rate limit")
+_RATE_REMAINING = re.compile(r"x-ratelimit-remaining[\"'`\s]*[:=][\"'`\s]*0(?!\d)", re.I)
+_RATE_RESET = re.compile(r"x-ratelimit-reset[\"'`\s]*[:=][\"'`\s]*(\d{9,})", re.I)
+
+
+def rate_limited(text):
+    """Whether a gh error is GitHub's rate limit (primary or secondary), not a permission error."""
+    t = (text or "").lower()
+    return any(x in t for x in _RATE_MARKS) or bool(_RATE_REMAINING.search(text or ""))
+
+
+def rate_limit_reset(text):
+    """GitHub's reset time from an answer (ms), or 0 when it doesn't say."""
+    m = _RATE_RESET.search(text or "")
+    try:
+        return int(m.group(1)) * 1000 if m else 0
+    except ValueError:
+        return 0
+
+
+def _pause_file():
+    return os.path.join(STORE, PAUSE_NAME)
+
+
+def paused_until():
+    """When the shared GitHub rate-limit pause ends (ms), or 0 when not paused."""
+    try:
+        with open(_pause_file()) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return 0
+    until = d.get("until") if isinstance(d, dict) else None
+    return int(until) if isinstance(until, (int, float)) and not isinstance(until, bool) and until > 0 else 0
+
+
+def pause_github(text):
+    """Records the shared pause until GitHub's reset time (when given) or a sensible cooldown."""
+    t = now()
+    until = rate_limit_reset(text)
+    until = min(until, t + RATE_LIMIT_MAX_MS) if until > t else t + RATE_LIMIT_PAUSE_MS
+    until = max(until, paused_until())
+    if until <= t:
+        until = t + RATE_LIMIT_PAUSE_MS
+    try:
+        os.makedirs(STORE, exist_ok=True)
+        path = _pause_file()
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w") as f:
+            json.dump({"until": until, "at": t}, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return until
+
+
 def gh(*args, cwd=None):
+    # A rate-limit pause is shared by every caller here: skip GitHub cleanly until it ends.
+    until = paused_until()
+    if until > now():
+        mins = max(1, (until - now() + 59999) // 60000)
+        return False, "", f"GitHub rate limit: paused for about {mins} more min."
     # gh not installed (or not on this caller's PATH, as a background service's): it doesn't work here, said plainly
     try:
         r = run([GH, *args], cwd=cwd or STORE)
     except FileNotFoundError:
         return False, "", "gh isn't installed here (GitHub CLI)"
-    return r.returncode == 0, r.stdout.strip(), (r.stderr or r.stdout).strip()
+    out, err = r.stdout.strip(), (r.stderr or r.stdout).strip()
+    if r.returncode != 0:
+        said = f"{err}\n{out}" if out and out not in err else err
+        if rate_limited(said):
+            pause_github(said)
+            if not rate_limited(err) and out:
+                err = f"{out}\n{err}".strip() if err else out  # keep it recognizable to denied() callers
+            return False, out, err
+    return r.returncode == 0, out, err
 
 
 # #1490: what the scheduler asked GitHub with the task list's lock let go (tick.prefetch()), each answer used once by
@@ -394,7 +469,7 @@ BAD = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP
 PENDING = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED"}
 
 
-VIEW = "state,mergeable,headRefOid,mergeCommit,reviewDecision,mergeStateStatus"
+VIEW = "state,mergeable,headRefOid,mergeCommit,reviewDecision,mergeStateStatus,updatedAt"
 # SHEP-179: a token that may read a pull request but not its checks (a fine-grained one without Checks: read, as
 # the exe.dev GitHub integration's) gets GitHub's "Resource not accessible" for them: a permission, never a blip.
 DENIED = ("resource not accessible", "http 403", "must have", "not have permission", "insufficient scope")
@@ -403,7 +478,8 @@ CHECKS_PERMISSION = "Checks: read and Commit statuses: read"
 
 
 def denied(err):
-    return any(x in (err or "").lower() for x in DENIED)
+    """A permission error (not a rate limit: a rate-limit 403 is never a permission error)."""
+    return not rate_limited(err) and any(x in (err or "").lower() for x in DENIED)
 
 
 def pr_view(task):
@@ -413,6 +489,7 @@ def pr_view(task):
     pr = task["pr"]
     view = lambda fields: gh("pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json", fields)
     ok, out, err = view(VIEW + ",statusCheckRollup")
+    # A rate-limit 403 must never fall through to the REST reads below: denied() excludes rate limits.
     rest = not ok and denied(err)
     if rest:
         ok, out, _ = view(VIEW)
