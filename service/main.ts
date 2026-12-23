@@ -1077,6 +1077,18 @@ const server = Bun.serve<{ who: string }>({
     // an artifact's page, its files and its picture (service/artifacts.ts artifactRoute)
     const art = path.startsWith("/api/artifacts/") ? await artifactRoute(req, url) : null;
     if (art) return art;
+    if (path === "/api/page/open" && req.method === "POST") {
+      // a chat's link to a server on its agent's machine (http://127.0.0.1:<port>/…): opened privately on the tailnet
+      // (local-pages.ts), never as a link the phone can't reach
+      const b = (await req.json().catch(() => null)) as { url?: unknown; chat?: unknown } | null;
+      const key = typeof b?.chat === "string" ? b.chat : "";
+      const a = key ? compat.addrOf(key) : null;
+      const sp = !a && key ? compat.allSpaces().find((s: any) => placeKey(s.id) === key) : null;
+      const m = a ? (a.includes("/") ? a.split("/")[0] : null) : sp?.machine ?? null;
+      const machine = !m || m === me?.host ? null : m;
+      const r = await localPages.open(machine, String(b?.url ?? ""));
+      return json(r, "url" in r ? 200 : 422);
+    }
     // MCP Apps views (service/mcp-apps.ts): a call's data, its view's HTML and sandbox, and the view's own calls
     const app = path.startsWith("/api/mcp-apps/") ? (pluginOn("mcp-apps") ? await mcpAppsRoute(req, path, DATA, mcpRemote, localPages, viewOrigins) : new Response("MCP Apps is off", { status: 404 })) : null;
     if (app) return app;

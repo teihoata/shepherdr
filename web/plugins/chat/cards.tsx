@@ -141,7 +141,7 @@ export function QuestionCard({ q, chat, place }: { q: Question; chat: string; pl
     return (
       <div className="card" data-card={q.id} data-ask="">
         <span className="t">{q.title || 'A plan to approve'}</span>
-        {q.plan && <Markdown text={q.plan} />}
+        {q.plan && <Markdown text={q.plan} chat={chat} />}
         <div className="acts">
           {q.choices.slice(1).map((c, i) => say(`c${i + 1}`, { choice: i + 1 }, c.label))}
           {say('c0', { choice: 0 }, q.choices[0]?.label ?? 'Approve', { kind: 'pri' })}

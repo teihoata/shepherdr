@@ -123,7 +123,7 @@ function QuietRow({ icon, label, meta = [], body, startOpen = false, kind }: { i
 }
 
 /** a recap of what happened while you were away: a quiet block of its own, its words in the chat's size, labelled */
-function RecapNote({ text, at, place }: { text: string; at?: number; place: string }) {
+function RecapNote({ text, at, place, chat, files }: { text: string; at?: number; place: string; chat?: string; files?: ReadonlySet<string> }) {
   return (
     <section className="recap" aria-label="Recap">
       <div className="rh">
@@ -131,7 +131,7 @@ function RecapNote({ text, at, place }: { text: string; at?: number; place: stri
         <span>Recap</span>
         {at ? <span className="qm">{clock(at)}</span> : null}
       </div>
-      <Markdown text={text} place={place} />
+      <Markdown text={text} place={place} chat={chat} files={files} />
     </section>
   )
 }
@@ -325,7 +325,7 @@ function CommandRow({ msg, state, failed, gap }: { msg: Message; state: CommandS
   )
 }
 
-function Bubble({ msg, chat, thread, gap, pending, failed, mark, onReply }: { msg: Message; chat: Chat; thread: Thread; gap: boolean; pending?: boolean; failed?: string; mark?: Shown['mark']; onReply?: () => void }) {
+function Bubble({ msg, chat, thread, gap, pending, failed, mark, onReply, files }: { msg: Message; chat: Chat; thread: Thread; gap: boolean; pending?: boolean; failed?: string; mark?: Shown['mark']; onReply?: () => void; files?: ReadonlySet<string> }) {
   const [sel, setSel] = useState(false)
   const jump = useUI((u) => u.jump === msg.id)
   const mine = msg.who === 'you'
@@ -399,7 +399,7 @@ function Bubble({ msg, chat, thread, gap, pending, failed, mark, onReply }: { ms
           >
             {msg.reply?.task ? <TaskQuote id={msg.reply.task} title={msg.reply.text} /> : msg.reply && <Quote q={msg.reply} />}
             <Folded text={msg.text ?? ''}>
-              {mine ? <div className="md" style={{ whiteSpace: 'pre-wrap' }}>{withLinks(msg.text ?? '', thread.place)}</div> : <Markdown text={msg.text ?? ''} mentions={msg.mentions} place={thread.place} />}
+              {mine ? <div className="md" style={{ whiteSpace: 'pre-wrap' }}>{withLinks(msg.text ?? '', thread.place, chat.key)}</div> : <Markdown text={msg.text ?? ''} mentions={msg.mentions} place={thread.place} chat={chat.key} files={files} />}
             </Folded>
           </div>
           {msg.secretOffers && <SecretOffers offers={msg.secretOffers} chat={thread.chat} />}
@@ -507,7 +507,7 @@ function PasteChips({ pastes, onRemove, onEdit }: { pastes: Paste[]; onRemove: (
 
 /** A task's brief, the first message of its chat (SHEP-330): from its space's Assistant, the task's title and the prompt
  *  as written, a few lines with Show all when long, its Settings folded away, and under it whether its agent has it. */
-export function BriefMessage({ msg, b, space }: { msg: Message; b: TaskBrief; space?: string }) {
+export function BriefMessage({ msg, b, space, chat, files }: { msg: Message; b: TaskBrief; space?: string; chat?: string; files?: ReadonlySet<string> }) {
   const [all, setAll] = useState(false)
   const [settings, setSettings] = useState(false)
   const [long, setLong] = useState(() => looksLong(b.text))
@@ -523,7 +523,7 @@ export function BriefMessage({ msg, b, space }: { msg: Message; b: TaskBrief; sp
       <div className="b mine brief" data-msg={msg.id}>
         <p className="bt">{b.title}</p>
         <div ref={body} className={cx('bbody', !all && 'clip', !all && long && 'fade')}>
-          <Markdown text={b.text} />
+          <Markdown text={b.text} chat={chat} files={files} />
         </div>
         {(long || all) && (
           <button type="button" className="fold" aria-expanded={all} onClick={() => setAll(!all)}>
@@ -612,6 +612,12 @@ function Messages({ thread }: { thread: Thread }) {
   const snap = useSnap()
   const outbox = useStore((s) => s.outbox)
   const rows = useMemo(() => shownOf(chat, thread.chat, outbox), [chat, thread.chat, outbox])
+  // the files this chat's messages name: links to one of them open in the app's file viewer
+  const named = useMemo(() => {
+    const out = new Set<string>()
+    for (const m of chat?.messages ?? []) if (m.file?.path) out.add(m.file.path)
+    return out
+  }, [chat?.messages])
   const end = useRef<HTMLDivElement>(null)
   const stuck = useRef(true)
   const link = useUI((u) => {
@@ -802,7 +808,7 @@ function Messages({ thread }: { thread: Thread }) {
       out.push(<div key={k} className="time" role="separator">New session</div>)
       continue
     }
-    if (m.taskBrief) out.push(<BriefMessage key={k} msg={m} b={m.taskBrief} space={placeOf(snap, thread.place)?.name} />)
+    if (m.taskBrief) out.push(<BriefMessage key={k} msg={m} b={m.taskBrief} space={placeOf(snap, thread.place)?.name} chat={stub.key} files={named} />)
     else if (m.activity) out.push(<Did key={k} a={m.activity} />)
     else if (m.question) {
       // a question from a task, shown in this chat: under a line naming the task (once), and it says where that task runs
@@ -827,7 +833,7 @@ function Messages({ thread }: { thread: Thread }) {
       if (t && !thread.task && t.id !== lastRef) out.push(<TaskRef key={`r:${k}`} id={t.id} title={t.name} t={t} />)
       if (t) lastRef = t.id
       const text = m.card.text ?? m.text ?? ''
-      if (text) out.push(<Bubble key={k} msg={{ ...m, text }} chat={stub} thread={thread} gap={false} onReply={t && !thread.task ? () => replyToTask(t) : undefined} />)
+      if (text) out.push(<Bubble key={k} msg={{ ...m, text }} chat={stub} thread={thread} gap={false} files={named} onReply={t && !thread.task ? () => replyToTask(t) : undefined} />)
     }
     // a message between agents, in the sender's chat and the receiver's: its own quiet row (SHEP-368)
     else if (m.relay) out.push(<RelayRow key={k} r={m.relay} text={m.text ?? ''} at={m.at} />)
@@ -842,7 +848,7 @@ function Messages({ thread }: { thread: Thread }) {
     }
     // a recap of what happened (the agent's own, or its answer to Recap), and a heads-up its CLI wrote: never bubbles
     else if (m.recap === 'heads') out.push(<QuietRow key={k} kind="heads" icon="info" label={m.text ?? ''} meta={m.at ? [{ word: clock(m.at) }] : []} />)
-    else if (m.recap) out.push(<RecapNote key={k} text={m.text ?? ''} at={m.at} place={thread.place} />)
+    else if (m.recap) out.push(<RecapNote key={k} text={m.text ?? ''} at={m.at} place={thread.place} chat={stub.key} files={named} />)
     else if (m.error) out.push(<div key={k} className="ref c-red"><I n="warn" c="s16" /><span>{m.text}</span></div>)
     else if (m.file) out.push(<FileRow key={k} msg={m} chat={stub} gap={gap} />)
     // pictures the chat can't show (another machine's, or still in its CLI's queue), and an artifact on its way
@@ -854,7 +860,7 @@ function Messages({ thread }: { thread: Thread }) {
     }
     else if (m.text) {
       lastRef = ''
-      out.push(<Bubble key={k} msg={m} chat={stub} thread={thread} gap={gap} pending={pending} failed={failed} mark={mark} />)
+      out.push(<Bubble key={k} msg={m} chat={stub} thread={thread} gap={gap} pending={pending} failed={failed} mark={mark} files={named} />)
     }
     for (const [i, p] of registry.messageParts.entries()) out.push(<p.View key={`${k}:p${i}`} msg={m} chat={stub} thread={thread} />)
     // In the fictional shop conversation the review follows the mock-up, before the later task messages.
