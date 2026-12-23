@@ -4,6 +4,7 @@ import { mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileHead, keep, served, smaller, span, THUMB_FROM } from "./media.ts";
+import { Compat } from "./compat.ts";
 
 test("viewable text, markdown and diffs are served inline as plain text; download=1 is an attachment", () => {
   for (const name of ["notes.md", "script.py", "patch.diff"]) {
@@ -45,6 +46,20 @@ test("another machine's file is kept a while for its next part", () => {
   expect(keep("m\0/a")).toBe(null);
   keep("m\0/a", new Uint8Array([1, 2]));
   expect([...keep("m\0/a")!]).toEqual([1, 2]);
+});
+
+test("a chat's message shows images and documents as files, and serves only the paths it names", () => {
+  const c = new Compat() as any;
+  const reader = {
+    conv: { items: [{ id: "a1", kind: "agent", at: 1000, text: "![shot](/tmp/shot.png) [notes](notes.md) [report](/repo/report.pdf) [data](/repo/data.csv)" }] },
+    machine: null, addr: "t1", kind: "claude", start: 0,
+  };
+  const chat = c.chat("p:sp1", reader, { foreground: { cwd: "/repo" } });
+  const paths = chat.messages.filter((m: any) => m.file).map((m: any) => m.file.path);
+  expect(paths).toEqual(["/tmp/shot.png", "/repo/notes.md", "/repo/report.pdf", "/repo/data.csv"]);
+  for (const p of paths) expect(c.fileOf("p:sp1", p)).toBe(p);
+  expect(c.fileOf("p:sp1", "/repo/unmentioned.pdf")).toBe(null);
+  expect(c.fileOf("p:sp1", "/repo/../secret.md")).toBe(null);
 });
 
 test("a small picture is its own thumbnail; a big one gets a small copy where ffmpeg is", async () => {

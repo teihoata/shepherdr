@@ -401,7 +401,7 @@ export class Compat {
         command: `${w.detail || w.title}${w.cut ? cut : ""}`, choices: [{ label: "Allow once" }, { label: "Decline" }] };
   }
   last: Snapshot | null = null;
-  /** chat key -> the files its messages show (a chat's images): the only ones /api/file serves for it */
+  /** chat key -> the files its messages show (images, videos and documents): the only ones /api/file serves for it */
   files = new Map<string, Set<string>>();
   fileOf(key: string, path: string) { return this.files.get(key)?.has(path) ? path : null; }
   /** agent address -> what pages sent it lately (service/actions.ts): a message waiting in its CLI's queue is known
@@ -812,8 +812,8 @@ export class Compat {
           relay: { dir: "to", name: to, how: x.how, ...(x.state ? { state: x.state } : {}), ...(x.why ? { why: x.why } : {}) } } as Message);
       }
       else if (x.kind === "agent" && x.text) {
-        // the pictures and videos it put in its words (core/chat-view.js mediaIn), each right under them as a file of
-        // its own, as the person's are; only files a chat names are ever served (fileOf)
+        // the pictures, videos and documents it put in its words (core/chat-view.js mediaIn), each right under them as a
+        // file of its own, as the person's are; only files a chat names are ever served (fileOf)
         const md = (CV as any).mediaIn(x.text, { cwd: t?.foreground?.cwd ?? t?.cwd ?? null, home: machine ? null : HOME }) as { text: string; media: { path: string; name: string; alt: string }[] };
         // the suggested replies it ends with (SHEP-186): bubbles above the box until the person writes or it replies
         // again (suggest: the first, for an older page)
