@@ -493,6 +493,8 @@ const screens = createScreens({
   changed: () => model.rebuild(),
   // a Mac's Screen Sharing password: the secret SCREEN_SHARING_PASSWORD (Settings › Secrets), as shepherdr-desktop's doctor names it
   password: () => secretValue(SCREEN_PASSWORD, hub),
+  // Type a secret in the Screen view: its value is read here and typed straight into the screen, never sent to the page
+  secret: (name, space) => secretValue(name, hub, space),
   machines: async () => ((await hub.call<{ machines: any[] }>("machine.list", {}, 8000)).machines ?? []).map((m) => ({ name: String(m.name), target: String(m.target ?? ""), via: !!m.via, state: String(m.state ?? "") })),
 });
 if (pluginOn("screens")) screens.start();
@@ -1290,7 +1292,7 @@ const server = Bun.serve<{ who: string }>({
         who: String(d.who ?? ""), from: d.from ?? null }, page);
       else if (d.term) d.bridge = terminalBridge(hub, d.term, page, !!d.own);
       else if (d.screen) d.bridge = screens.screenRelay(d.screen, page);
-      else if (d.desktop) d.bridge = screens.desktopRelay(d.desktop, { send: (b: Uint8Array) => { ws.sendBinary(b); }, close: () => ws.close(), buffered: () => ws.getBufferedAmount() });
+      else if (d.desktop) d.bridge = screens.desktopRelay(d.desktop, { send: (b: Uint8Array) => { ws.sendBinary(b); }, text: (t: string) => { ws.send(t); }, close: () => ws.close(), buffered: () => ws.getBufferedAmount() });
       else live.join(ws);
     },
     message(ws, msg) { const d: any = ws.data; if (d.voice || d.desktop) d.bridge?.message(msg); else if (d.bridge) d.bridge.message(String(msg)); else live.message(ws, String(msg)); },

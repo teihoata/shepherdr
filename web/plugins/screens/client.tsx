@@ -73,6 +73,7 @@ function useLink(key: string, onFrame: (data: string, width: number) => void) {
         const m = JSON.parse(String(e.data)) as BrowserDown
         if (m.type === 'frame') return frame.current(m.data, m.metadata.deviceWidth)
         if (m.type === 'state') setState(m)
+        else if (m.type === 'secret-typed') notice(m.ok ? `Typed ${m.name}` : m.error || "That secret couldn't be typed.", { tone: m.ok ? 'ok' : 'error' })
         else if (m.type === 'error') s.close()
       }
       s.onclose = () => {
@@ -87,7 +88,9 @@ function useLink(key: string, onFrame: (data: string, width: number) => void) {
     }
   }, [key])
   const send = useCallback((m: BrowserUp) => {
-    if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify(m))
+    if (ws.current?.readyState !== WebSocket.OPEN) return false
+    ws.current.send(JSON.stringify(m))
+    return true
   }, [])
   return { state, send }
 }
@@ -307,7 +310,7 @@ function deskRemote(r: Rfb): Remote {
  *  pan, tap to click, long-press to right-click, and a keyboard button with the extra keys. Before it connects, the
  *  service says whether it can be shown: its own display is started when it has none ("Starting the desktop…"), and
  *  a reason it can't gets its own line with what fixes it. It connects again by itself when the display comes back. */
-function DesktopView({ k, drive, ring, apiRef, busy, onMac, full, remoteRef }: { k: string; drive: boolean; ring: boolean; apiRef: React.MutableRefObject<{ paste(t: string): void; shot(): string | null } | null>; busy?: string; onMac: string; full: Full; remoteRef: React.MutableRefObject<Remote | null> }) {
+function DesktopView({ k, drive, ring, apiRef, busy, onMac, full, remoteRef }: { k: string; drive: boolean; ring: boolean; apiRef: React.MutableRefObject<{ paste(t: string): void; shot(): string | null; secret(name: string): boolean } | null>; busy?: string; onMac: string; full: Full; remoteRef: React.MutableRefObject<Remote | null> }) {
   const snap = useSnap()
   const host = useRef<HTMLDivElement>(null)
   const rfb = useRef<import('@novnc/novnc').default | null>(null)
@@ -334,7 +337,20 @@ function DesktopView({ k, drive, ring, apiRef, busy, onMac, full, remoteRef }: {
     }
     const connect = () => void import('@novnc/novnc').then(({ default: RFB }) => {
       if (gone || !host.current) return
-      const r = new RFB(host.current, wsUrl(`api/desktop?key=${encodeURIComponent(k)}`).href, { wsProtocols: ['binary'] })
+      // our own WebSocket, handed to noVNC: it carries the binary RFB bytes, and the small JSON control messages
+      // (type-secret, its answer) beside them
+      const ws = new WebSocket(wsUrl(`api/desktop?key=${encodeURIComponent(k)}`).href, ['binary'])
+      ws.binaryType = 'arraybuffer'
+      ws.addEventListener('message', (e) => {
+        if (typeof e.data !== 'string') return
+        try {
+          const m = JSON.parse(e.data) as { type?: string; ok?: boolean; name?: string; error?: string }
+          if (m.type === 'secret-typed') notice(m.ok ? `Typed ${m.name}` : m.error || "That secret couldn't be typed.", { tone: m.ok ? 'ok' : 'error' })
+        } catch {
+          /* not a control message */
+        }
+      })
+      const r = new RFB(host.current, ws)
       r.scaleViewport = true
       r.background = 'transparent'
       r.viewOnly = true
@@ -349,7 +365,15 @@ function DesktopView({ k, drive, ring, apiRef, busy, onMac, full, remoteRef }: {
         later(() => void check(), 1000)
       })
       rfb.current = r
-      apiRef.current = { paste: (t) => r.clipboardPasteFrom(t), shot: () => { try { return r.toDataURL('image/png') } catch { return null } } }
+      apiRef.current = {
+        paste: (t) => r.clipboardPasteFrom(t),
+        shot: () => { try { return r.toDataURL('image/png') } catch { return null } },
+        secret: (name) => {
+          if (ws.readyState !== WebSocket.OPEN) return false
+          ws.send(JSON.stringify({ type: 'type-secret', name }))
+          return true
+        },
+      }
       remoteRef.current = deskRemote(r)
     })
     setStatus('opening')
@@ -410,7 +434,7 @@ function ScreenPane() {
   const ui = useUI()
   const scr = ui.scr
   const frame = useRef<(data: string, width: number) => void>(() => undefined)
-  const desk = useRef<{ paste(t: string): void; shot(): string | null } | null>(null)
+  const desk = useRef<{ paste(t: string): void; shot(): string | null; secret(name: string): boolean } | null>(null)
   const { state, send } = useLink(scr?.key ?? '', (d, w) => frame.current(d, w))
   const [addr, setAddr] = useState<string | null>(null)
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -563,6 +587,19 @@ function ScreenPane() {
     a.click()
     notice('Saved')
   }
+  // kept secrets this screen may type: Everywhere's and its own space's, names only (the page never gets a value)
+  const secretNames = [...new Set((snap.config?.secrets ?? []).filter((s) => s.scope === 'all' || (!!place && s.scope === place)).map((s) => s.name))].sort()
+  const typeSecret = (name: string) => {
+    if (!drive) return notice('Take over to type a secret')
+    bump()
+    if (src === 'd') {
+      if (!desk.current?.secret(name)) notice("The desktop isn't connected yet.", { tone: 'error' })
+    } else if (!send({ type: 'type-secret', name })) notice("The browser isn't connected yet.", { tone: 'error' })
+  }
+  const pickSecret = (anchor: Element) => {
+    if (!secretNames.length) return notice('No secrets are kept yet. Add one in Settings › Secrets.')
+    openMenu(anchor, secretNames.map((name) => ({ icon: 'key' as const, label: name, run: () => typeSecret(name) })), { cap: 'Type a secret' })
+  }
   const menu = (anchor: Element) =>
     openMenu(anchor, [
       { icon: 'expand', label: 'Full screen', run: enterFull },
@@ -602,6 +639,7 @@ function ScreenPane() {
                 <i className={cx('dot', driving || isIdle ? 'you' : hands ? 'ask' : '')} />
                 {isIdle ? "It's yours to use" : driving ? "You're driving" : hands ? 'Waiting for you' : busy ? `“${sc.d!.busy}” is using it` : 'The agent is driving'}
               </span>
+              {drive && <Btn small onClick={(e) => pickSecret(e.currentTarget)}>Type a secret</Btn>}
               {drive && keyBtn}
               {isIdle ? null : driving ? <Btn kind="pri" onClick={() => handBack()}>{hands ? "I'm done" : 'Hand back'}</Btn> : <Btn kind={hands ? 'pri' : undefined} onClick={take}>Take over</Btn>}
             </div>
@@ -655,6 +693,7 @@ function ScreenPane() {
               canType={drive}
               kb={kbOn}
               keyboard={keyboard}
+              secret={(anchor) => pickSecret(anchor)}
               driving={driving}
               hands={hands}
               idle={isIdle}

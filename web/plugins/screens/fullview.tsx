@@ -121,7 +121,7 @@ export function Surface({ remote, drive, view, setView, box, onBlocked, spot, ty
 
 /** The slim bar on top: it hides itself a few seconds after you last touched it, leaving a small pill in the corner
  *  (show the bar, close) that fades. Tapping the picture before Take over brings it back. */
-export function FullBar({ shown, setShown, close, title, addr, canType, keyboard, kb, driving, hands, idle, take, handBack }: { shown: boolean; setShown(on: boolean): void; close(): void; title: string; addr?: React.ReactNode; canType: boolean; keyboard(): void; kb: boolean; driving: boolean; hands: boolean; idle: boolean; take(): void; handBack(): void }) {
+export function FullBar({ shown, setShown, close, title, addr, canType, keyboard, kb, secret, driving, hands, idle, take, handBack }: { shown: boolean; setShown(on: boolean): void; close(): void; title: string; addr?: React.ReactNode; canType: boolean; keyboard(): void; kb: boolean; secret?: (anchor: Element) => void; driving: boolean; hands: boolean; idle: boolean; take(): void; handBack(): void }) {
   const bar = useRef<HTMLDivElement>(null)
   const [poke, setPoke] = useState(0)
   useEffect(() => {
@@ -144,6 +144,7 @@ export function FullBar({ shown, setShown, close, title, addr, canType, keyboard
     <div ref={bar} className="fbar" onPointerDown={() => setPoke((n) => n + 1)} onKeyDown={() => setPoke((n) => n + 1)}>
       <IB icon="x" label="Leave full screen" onClick={close} />
       {addr ?? <div className="ft">{title}</div>}
+      {canType && secret && <IB icon="key" label="Type a secret" onClick={(e) => secret(e.currentTarget)} />}
       {canType && <IB icon="keyboard" label={kb ? 'Hide the keyboard' : 'Keyboard'} pressed={kb} onPointerDown={(e) => e.preventDefault()} onClick={keyboard} />}
       {!idle && (driving ? <Btn small kind="pri" onClick={handBack}>{hands ? "I'm done" : 'Hand back'}</Btn> : <Btn small kind={hands ? 'pri' : undefined} onClick={take}>Take over</Btn>)}
       <IB icon="up" label="Hide the bar" onClick={() => setShown(false)} />

@@ -5,6 +5,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, ut
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createScreens, HAND_BACK_MS, nameOf, sessionOf, type Send, type Who } from "./screens.ts";
+import type { Bytes, DesktopDriver } from "./desktop.ts";
+import { pickSecretValue } from "./secrets.ts";
 
 const BIN = join(import.meta.dir, "..", "bin");
 const home = mkdtempSync(join(tmpdir(), "shep-screens-"));
@@ -75,8 +77,8 @@ function make(more: Partial<Parameters<typeof createScreens>[0]> = {}) {
   return { s, sent };
 }
 function page() {
-  const got: any[] = [];
-  return { got, send: (t: string) => void got.push(JSON.parse(t)), close() {}, buffered: () => 0, state: () => got.filter((m) => m.type === "state").pop() };
+  const got: any[] = [], texts: any[] = [];
+  return { got, texts, send: (t: string) => void got.push(JSON.parse(t)), text: (t: string) => void texts.push(JSON.parse(t)), close() {}, buffered: () => 0, state: () => got.filter((m) => m.type === "state").pop() };
 }
 // (never spawnSync: the stand-in Chrome lives in this process, and a new tab asks it for a window)
 async function sh(argv: string[], e: Record<string, string> = env) {
@@ -256,6 +258,127 @@ test("a Mac's one desktop: who holds it, who waits, and the machine's own screen
   });
   expect(s.desktops()).toEqual(["vm"]);
   expect(await s.desktopOf("machine:vm")).toEqual({ ok: true, port: srv.port!, own: false, password: undefined });
+});
+
+// ---- Type a secret: its value stays on the service; only keystrokes go to the browser or desktop ----
+
+test("a kept secret is typed into the focused browser field by name, never sent to the page or logged", async () => {
+  const looked: { name: string; space: string | null }[] = [];
+  const VALUE = "s3cret!Value 42";
+  const { s } = make({ secret: async (name, space) => { looked.push({ name, space }); return name === "CARD_TOKEN" ? VALUE : undefined; } });
+  expect((await hbRun(["--task", "shop#2", "--space", "sp1", "open", "http://127.0.0.1:" + srv.port + "/json/list"])).exitCode).toBe(0);
+  await s.sweep();
+  const p = page();
+  const r = s.screenRelay("task:SHOP-2", p);
+  await until(() => p.state()?.connected === true);
+  // the agent drives: watching only, so the secret isn't even looked up, and the page hears why
+  r.message(JSON.stringify({ type: "type-secret", name: "CARD_TOKEN" }));
+  await until(() => p.got.some((m) => m.type === "secret-typed" && m.ok === false));
+  expect(looked).toEqual([]);
+  expect(inputs).toEqual([]);
+  // Take over, capture anything the service might log, and pick the secret by name
+  expect(await s.screenAction({ type: "screen", key: "task:SHOP-2", op: "take", src: "b" })).toEqual({ ok: true });
+  const logs: unknown[] = [];
+  const saved = { log: console.log, error: console.error, warn: console.warn, info: console.info };
+  for (const k of ["log", "error", "warn", "info"] as const) (console as any)[k] = (...a: unknown[]) => void logs.push(a);
+  try {
+    r.message(JSON.stringify({ type: "type-secret", name: "CARD_TOKEN" }));
+    const chars = [...VALUE];
+    await until(() => inputs.length === chars.length * 2);
+    await until(() => p.got.some((m) => m.type === "secret-typed" && m.ok === true && m.name === "CARD_TOKEN"));
+  } finally {
+    for (const k of ["log", "error", "warn", "info"] as const) (console as any)[k] = saved[k];
+  }
+  const keys = inputs.filter((m) => m.type === "input_keyboard");
+  expect(keys.filter((m) => m.eventType === "keyDown").map((m) => m.text).join("")).toBe(VALUE);
+  expect(keys.filter((m) => m.eventType === "keyUp")).toHaveLength([...VALUE].length);
+  expect(looked).toEqual([{ name: "CARD_TOKEN", space: "sp1" }]);
+  // the page got only the name and its result; the agent-browser log and the service's logs got no value
+  expect(JSON.stringify(p.got)).not.toContain(VALUE);
+  expect(log()).not.toContain(VALUE);
+  expect(JSON.stringify(logs)).not.toContain(VALUE);
+  expect(log()).not.toContain("keyboard inserttext " + VALUE);
+  // a missing name and an invalid name fail cleanly, with no extra keystrokes
+  inputs.length = 0;
+  r.message(JSON.stringify({ type: "type-secret", name: "MISSING_TOKEN" }));
+  await until(() => p.got.filter((m) => m.type === "secret-typed").length === 3);
+  expect(p.got.filter((m) => m.type === "secret-typed")[2]).toEqual({ type: "secret-typed", ok: false, name: "MISSING_TOKEN", error: "That secret isn't kept here." });
+  r.message(JSON.stringify({ type: "type-secret", name: "not a name" }));
+  await until(() => p.got.filter((m) => m.type === "secret-typed").length === 4);
+  expect(p.got.filter((m) => m.type === "secret-typed")[3]).toEqual({ type: "secret-typed", ok: false, error: "That secret isn't kept here." });
+  expect(inputs).toEqual([]);
+  expect(looked).toEqual([{ name: "CARD_TOKEN", space: "sp1" }, { name: "MISSING_TOKEN", space: "sp1" }]);
+  r.end();
+});
+
+test("a kept secret is typed on a desktop by name; missing names and a disconnected desktop fail cleanly", async () => {
+  const looked: { name: string; space: string | null }[] = [];
+  const typed: string[] = [];
+  let connected = true;
+  const fakeDriver: DesktopDriver = {
+    name: "fake",
+    relay(_target, page) {
+      page.send(new TextEncoder().encode("ok"));
+      return { message() {}, end() {}, type(text) { typed.push(text); return connected; } };
+    },
+    async shot() { return null; },
+  };
+  const deskUp = join(fake, "desk-up");
+  writeFileSync(deskUp, "#!/bin/sh\necho '{\"ok\":true,\"port\":1,\"own\":true}'\n");
+  chmodSync(deskUp, 0o755);
+  const { s } = make({
+    desktopBin: deskUp, driver: fakeDriver,
+    secret: async (name, space) => { looked.push({ name, space }); return name === "CARD_TOKEN" ? "tok_abc!42" : undefined; },
+  });
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, "shop-2.used"), "");           // the agent is using it: only Take over lets the person act
+  const dp = { sent: [] as number[], texts: [] as any[], send(b: Bytes) { this.sent.push(...b); }, text(t: string) { this.texts.push(JSON.parse(t)); }, close() {}, buffered: () => 0 };
+  const r = s.desktopRelay("task:SHOP-2", dp);
+  await until(() => dp.sent.length > 0);
+  r.message(JSON.stringify({ type: "type-secret", name: "CARD_TOKEN" }));
+  await until(() => dp.texts.length === 1);
+  expect(dp.texts[0]).toEqual({ type: "secret-typed", ok: false, name: "CARD_TOKEN", error: "Take over to type a secret." });
+  expect(looked).toEqual([]);
+  expect(typed).toEqual([]);
+  expect(await s.screenAction({ type: "screen", key: "task:SHOP-2", op: "take", src: "d" })).toEqual({ ok: true });
+  r.message(JSON.stringify({ type: "type-secret", name: "CARD_TOKEN" }));
+  await until(() => dp.texts.length === 2);
+  expect(typed).toEqual(["tok_abc!42"]);
+  expect(dp.texts[1]).toEqual({ type: "secret-typed", ok: true, name: "CARD_TOKEN" });
+  expect(looked).toEqual([{ name: "CARD_TOKEN", space: "sp1" }]);
+  expect(JSON.stringify(dp.texts)).not.toContain("tok_abc!42");
+  expect(Buffer.from(dp.sent).toString()).not.toContain("tok_abc!42");
+  r.message(JSON.stringify({ type: "type-secret", name: "MISSING_TOKEN" }));
+  await until(() => dp.texts.length === 3);
+  expect(dp.texts[2]).toEqual({ type: "secret-typed", ok: false, name: "MISSING_TOKEN", error: "That secret isn't kept here." });
+  r.message(JSON.stringify({ type: "type-secret", name: "bad name!" }));
+  await until(() => dp.texts.length === 4);
+  expect(dp.texts[3]).toEqual({ type: "secret-typed", ok: false, error: "That secret isn't kept here." });
+  expect(typed).toEqual(["tok_abc!42"]);
+  expect(looked).toEqual([{ name: "CARD_TOKEN", space: "sp1" }, { name: "MISSING_TOKEN", space: "sp1" }]);
+  connected = false;
+  r.message(JSON.stringify({ type: "type-secret", name: "CARD_TOKEN" }));
+  await until(() => dp.texts.length === 5);
+  expect(dp.texts[4]).toEqual({ type: "secret-typed", ok: false, name: "CARD_TOKEN", error: "The desktop isn't connected yet." });
+  r.end();
+});
+
+test("a kept secret resolves for its screen's space first, then Everywhere; machine secrets aren't offered to pages", () => {
+  const vault = JSON.stringify({ secrets: [
+    { name: "API_KEY", scope: "everywhere", value: "global-value" },
+    { name: "API_KEY", scope: "space", space: "sp1", value: "space-one-value" },
+    { name: "API_KEY", scope: "space", space: "vmb/sp9", value: "remote-space-value" },
+    { name: "ONLY_MACHINE", scope: "machine", machine: null, value: "machine-value" },
+    { name: "EMPTY", scope: "everywhere", value: "" },
+  ] });
+  expect(pickSecretValue(vault, "API_KEY", "sp1")).toBe("space-one-value");
+  expect(pickSecretValue(vault, "API_KEY", "vmb/sp9")).toBe("remote-space-value");
+  expect(pickSecretValue(vault, "API_KEY", "vmb/sp9", "vmb")).toBe("remote-space-value");
+  expect(pickSecretValue(vault, "API_KEY", "sp2")).toBe("global-value");
+  expect(pickSecretValue(vault, "ONLY_MACHINE", "sp1")).toBeUndefined();
+  expect(pickSecretValue(vault, "ONLY_MACHINE")).toBe("machine-value");
+  expect(pickSecretValue(vault, "EMPTY", "sp1")).toBeUndefined();
+  expect(pickSecretValue("not json", "API_KEY", "sp1")).toBeUndefined();
 });
 
 // ---- SHEP-347: a desktop starts by itself, says why it can't be shown, and comes from another machine ----

@@ -12,8 +12,8 @@ import { createCipheriv } from "node:crypto";
 import { deflateSync } from "node:zlib";
 
 export type Bytes = Uint8Array<ArrayBufferLike>;
-/** the page's end of api/desktop: binary both ways */
-export type DesktopPage = { send(bytes: Bytes): void; close(): void; buffered(): number };
+/** the page's end of api/desktop: binary both ways, plus small JSON control messages (type-secret) both ways */
+export type DesktopPage = { send(bytes: Bytes): void; text?(text: string): void; close(): void; buffered(): number };
 /** Why a desktop can't be shown, one plain reason each (the page says it and offers the fix that goes with it). */
 export type DesktopCode =
   | "elsewhere"      // on a machine this one doesn't know
@@ -37,8 +37,9 @@ export class DesktopError extends Error { constructor(public code: DesktopCode, 
 /** The one interface a desktop's picture comes through. */
 export interface DesktopDriver {
   name: string;
-  /** one page's view of the screen server at `target`: its bytes out, the page's in */
-  relay(target: Extract<DesktopTarget, { ok: true }>, page: DesktopPage, gate: Gate): { message(bytes: Bytes): void; end(): void };
+  /** one page's view of the screen server at `target`: its bytes out, the page's in; type() writes text as keystrokes
+   *  straight to the screen server (used for a kept secret, so its value never reaches the page), false if not connected */
+  relay(target: Extract<DesktopTarget, { ok: true }>, page: DesktopPage, gate: Gate): { message(bytes: Bytes): void; end(): void; type?(text: string): boolean };
   /** the screen now, as a PNG */
   shot(target: Extract<DesktopTarget, { ok: true }>): Promise<Bytes | null>;
   /** can it be shown: null, or why not (a sign-in it can't make, a password refused, nothing there) */
@@ -160,6 +161,26 @@ export function clientMessageLength(b: Bytes): number {
 /** keys, pointer, clipboard, a resize of the desktop: what only a driver may send */
 const ACTS = new Set([4, 5, 6, 251, 255]);
 
+/** an X keysym for a character typed into a desktop (Latin-1 as itself, the rest Unicode; Enter/Tab for line breaks) */
+export function vncKeysym(ch: string): number {
+  if (ch === "\n" || ch === "\r") return 0xff0d;
+  if (ch === "\t") return 0xff09;
+  const cp = ch.codePointAt(0) ?? 0;
+  return cp < 0x100 ? cp : 0x1000000 + cp;
+}
+/** the RFB KeyEvent messages for text (down then up for each key), to write straight to the screen server */
+export function vncKeyEvents(text: string): Bytes {
+  const out: number[] = [];
+  for (const ch of text) {
+    if (ch === "\r") continue;                         // CRLF is one Enter
+    const sym = vncKeysym(ch);
+    if (!sym) continue;
+    out.push(4, 1, 0, 0, (sym >>> 24) & 255, (sym >>> 16) & 255, (sym >>> 8) & 255, sym & 255);
+    out.push(4, 0, 0, 0, (sym >>> 24) & 255, (sym >>> 16) & 255, (sym >>> 8) & 255, sym & 255);
+  }
+  return new Uint8Array(out);
+}
+
 /** The page's bytes, message by message: what a viewer may send goes on; what acts goes on only while driving. */
 export function clientGate(gate: Gate, out: (b: Bytes) => void, fail: () => void) {
   let buf: Bytes = new Uint8Array(0);
@@ -219,6 +240,13 @@ export const vnc: DesktopDriver = {
         early = cat(early, b);
         if (early.length > 4096) return end();
         step();
+      },
+      type(text: string): boolean {
+        if (ended || stage !== "run" || !wire || wire.closed || !gate.driving()) return false;
+        const b = vncKeyEvents(text);
+        if (b.length) wire.write(b);
+        gate.input?.();
+        return true;
       },
       end,
     };
@@ -296,7 +324,7 @@ export function png(px: Bytes, width: number, height: number): Bytes {
  *  --up, through service/screens.ts); a desktop that can't be shown closes the page's connection at once (the page asks
  *  why first: screens.ts desktopCheck). */
 export function desktopRelay(target: DesktopTarget | Promise<DesktopTarget>, page: DesktopPage, gate: Gate, driver: DesktopDriver = vnc) {
-  let ended = false, inner: { message(b: Bytes): void; end(): void } | null = null, done: (() => void) | undefined;
+  let ended = false, inner: { message(b: Bytes): void; end(): void; type?(text: string): boolean } | null = null, done: (() => void) | undefined;
   const early: Bytes[] = [];
   void Promise.resolve(target).then((t) => {
     if (ended) { if (t.ok) t.close?.(); return; }
@@ -310,6 +338,10 @@ export function desktopRelay(target: DesktopTarget | Promise<DesktopTarget>, pag
       if (ended || typeof b === "string") return;
       const bytes = b instanceof Uint8Array ? b : new Uint8Array(b);
       if (inner) inner.message(bytes); else if (early.length < 64) early.push(bytes);
+    },
+    /** type text straight into the screen server (a kept secret), never through the page */
+    type(text: string): boolean {
+      return !ended && !!inner?.type?.(text);
     },
     end() { ended = true; inner?.end(); done?.(); done = undefined; },
   };

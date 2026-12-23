@@ -20,6 +20,7 @@ import { DATA, HOME, where } from "./paths.ts";
 import { desktopRelay as relayDesktop, vnc, type Bytes, type DesktopCode, type DesktopDriver, type DesktopPage, type DesktopTarget } from "./desktop.ts";
 import { forward as linkForward, runThere, type Forward, type Link } from "./link.ts";
 import { spawn } from "./spawn.ts";
+import { NAME as SECRET_NAME } from "../core/secrets.js";
 
 /** ten minutes without input hand a screen back by themselves (the plan's constant; the page counts the same) */
 export const HAND_BACK_MS = 10 * 60_000;
@@ -69,6 +70,9 @@ export type Deps = {
   /** a Mac's Screen Sharing password ("VNC viewers may control screen with password"): the secret
    *  SCREEN_SHARING_PASSWORD (Settings › Secrets), never shown */
   password?(): string | undefined | Promise<string | undefined>;
+  /** a kept secret's value for typing into a screen: its name and the screen's space (null: none), server-side only;
+   *  its value never leaves the service except as keystrokes to the browser or desktop */
+  secret?(name: string, space: string | null): Promise<string | undefined>;
   /** the other machines as herdr-core reaches them (hc machine ls) */
   machines?(): Promise<Link[]>;
   /** how another machine is reached (tests give their own) */
@@ -292,6 +296,34 @@ if [ "$Y" = 1 ]; then mkdir -p "$(dirname "$f")" && touch "$f.you"; else rm -f "
   function start(every = 3000) { if (!timer) { timer = setInterval(() => void sweep().catch(() => {}), every); (timer as any).unref?.(); } void sweep().catch(() => {}); }
   function stop() { if (timer) clearInterval(timer); timer = null; }
 
+  /** the space key a secret is kept under for a screen's owner ("sp1" here, "vmb/sp9" on another machine) */
+  const secretSpace = (w: Who | null) => (w ? (w.machine ? `${w.machine}/${w.space}` : w.space) : null);
+  /** Resolves a picked secret's name server-side. Invalid or missing names fail cleanly, with no value ever logged or
+   *  sent back; the value stays in the service (only keystrokes leave it). */
+  async function resolveSecret(w: Who | null, raw: unknown): Promise<{ ok: true; name: string; value: string } | { ok: false; name?: string; error: string }> {
+    if (typeof raw !== "string" || !SECRET_NAME.test(raw)) return { ok: false, error: "That secret isn't kept here." };
+    let value: string | undefined;
+    try { value = await deps.secret?.(raw, secretSpace(w)); } catch { value = undefined; }
+    if (typeof value !== "string" || !value) return { ok: false, name: raw, error: "That secret isn't kept here." };
+    return { ok: true, name: raw, value };
+  }
+  /** Typed text for a browser as agent-browser's stream input_keyboard takes it: one down/up per character, with text
+   *  for the down event (what the Screen view's own keyboard sends). Never printed or put in a command line. */
+  function browserKeyEvents(text: string) {
+    const out: Record<string, unknown>[] = [];
+    for (const ch of text) {
+      if (ch === "\r") continue;                  // CRLF is one Enter, as on a desktop
+      const special = ch === "\n" ? { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" }
+        : ch === "\t" ? { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, text: "\t" } : null;
+      const code = special?.code ?? (ch === " " ? "Space" : /^[a-z]$/i.test(ch) ? `Key${ch.toUpperCase()}` : /^[0-9]$/.test(ch) ? `Digit${ch}` : "");
+      const base = special ? { key: special.key, code: special.code, windowsVirtualKeyCode: special.windowsVirtualKeyCode, modifiers: 0 }
+        : { key: ch, code, modifiers: 0 };
+      out.push({ type: "input_keyboard", eventType: "keyDown", ...base, text: special?.text ?? ch });
+      out.push({ type: "input_keyboard", eventType: "keyUp", ...base });
+    }
+    return out;
+  }
+
   /** One page's view of a key's browser (ws api/screen), speaking web/shared/browser.ts. */
   function screenRelay(key: string, page: Page) {
     const w = deps.who(key);
@@ -380,6 +412,23 @@ if [ "$Y" = 1 ]; then mkdir -p "$(dirname "$f")" && touch "$f.you"; else rm -f "
         if (m.type === "take") { if (!far(name)) take(name, key); show(); deps.changed?.(); return; }   // another machine's: screen › take sets it there
         if (m.type === "handback") { const s = release(name, key, "back"); if (s) deps.send?.(s); show(); deps.changed?.(); return; }
         if (m.type === "start") return void connect();
+        if (m.type === "type-secret") {
+          if (!may()) { say({ type: "secret-typed", ok: false, ...(typeof m.name === "string" ? { name: m.name } : {}), error: "Take over to type a secret." }); return; }
+          bump();
+          const picked = typeof m.name === "string" ? m.name : "";
+          void resolveSecret(w, m.name).then((r) => {
+            if (ended) return;
+            if (!r.ok) return say({ type: "secret-typed", ok: false, ...(r.name ? { name: r.name } : {}), error: r.error });
+            if (stream?.readyState !== WebSocket.OPEN) return say({ type: "secret-typed", ok: false, name: r.name, error: "The browser isn't connected yet." });
+            try {
+              for (const ev of browserKeyEvents(r.value)) stream.send(JSON.stringify(ev));
+              say({ type: "secret-typed", ok: true, name: r.name });
+            } catch {
+              say({ type: "secret-typed", ok: false, name: r.name, error: "The browser isn't connected yet." });
+            }
+          }).catch(() => { if (!ended) say({ type: "secret-typed", ok: false, ...(picked && SECRET_NAME.test(picked) ? { name: picked } : {}), error: "That secret isn't kept here." }); });
+          return;
+        }
         if (!may()) return;                       // the agent drives: watching only
         bump();
         if (INPUT.has(m.type)) { if (stream?.readyState === WebSocket.OPEN) stream.send(JSON.stringify(m)); }
@@ -462,12 +511,36 @@ if [ "$Y" = 1 ]; then mkdir -p "$(dirname "$f")" && touch "$f.you"; else rm -f "
     const name = nameOfKey(key) ?? "";
     const remote = far(name);
     if (remote) watch(key, 1);
-    const r = relayDesktop(desktopOf(key), page, {
+    const gate = {
       driving: () => !!name && (isDriving(name) || (name !== "machine" && !remote && !agentActive(name))),
       input: () => fresh(name),
-    }, driver);
-    let left = false;
-    return { message: r.message, end() { r.end(); if (remote && !left) { left = true; watch(key, -1); } } };
+    };
+    const r = relayDesktop(desktopOf(key), page, gate, driver);
+    let left = false, ended = false;
+    const say = (m: object) => { if (!ended) try { page.text?.(JSON.stringify(m)); } catch {} };
+    const control = (raw: string) => {
+      let m: any;
+      try { m = JSON.parse(raw); } catch { return; }
+      if (m?.type !== "type-secret") return;
+      const picked = typeof m.name === "string" ? m.name : "";
+      const w = key.startsWith("machine:") ? null : deps.who(key);
+      void (async () => {
+        if (!gate.driving()) return say({ type: "secret-typed", ok: false, ...(SECRET_NAME.test(picked) ? { name: picked } : {}), error: "Take over to type a secret." });
+        const res = await resolveSecret(w, m.name);
+        if (ended) return;
+        if (!res.ok) return say({ type: "secret-typed", ok: false, ...(res.name ? { name: res.name } : {}), error: res.error });
+        const ok = r.type?.(res.value) ?? false;
+        if (ok) say({ type: "secret-typed", ok: true, name: res.name });
+        else say({ type: "secret-typed", ok: false, name: res.name, error: "The desktop isn't connected yet." });
+      })().catch(() => { if (!ended) say({ type: "secret-typed", ok: false, ...(SECRET_NAME.test(picked) ? { name: picked } : {}), error: "That secret isn't kept here." }); });
+    };
+    return {
+      message(b: Bytes | ArrayBuffer | string) {
+        if (typeof b === "string") return control(b);
+        r.message(b);
+      },
+      end() { ended = true; r.end(); if (remote && !left) { left = true; watch(key, -1); } },
+    };
   }
 
   /** The latest picture of a key's browser (JPEG) or desktop (PNG), for cards and thumbnails; null: nothing to show. */
