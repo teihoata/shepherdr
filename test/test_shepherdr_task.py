@@ -3844,6 +3844,132 @@ class ChecksUnreadable(PrLooks):
         self.assertTrue(github.denied(self.DENIED))
 
 
+class GitHubPollingBudget(PrLooks):
+    """Rate-limit 403s are not permission errors and pause all polling; stopped working tasks skip branch
+    lookups; quiet pull requests poll every 5 min; reviews/comments are fetched only when updatedAt moved."""
+
+    PASSED = {"name": "check", "status": "COMPLETED", "conclusion": "SUCCESS"}
+
+    def gh_script(self):
+        d = self.dir
+        return ("#!/usr/bin/env python3\nimport json, os, sys\n"
+                f"a = sys.argv[1:]\nopen({self.gh_log!r}, 'a').write(json.dumps(a) + '\\n')\n"
+                "def file(n):\n"
+                f"    p = os.path.join({d!r}, n)\n"
+                "    return open(p).read() if os.path.exists(p) else None\n"
+                "rate = file('rate.txt')\n"
+                "if rate:\n"
+                "    out, _, err = rate.partition('\\n---\\n')\n"
+                "    sys.stdout.write(out); sys.stderr.write(err); sys.exit(1)\n"
+                "if a[:2] == ['pr', 'view']:\n"
+                "    sys.stdout.write(file('view.json') or '{}')\n"
+                "elif a[:2] == ['pr', 'list']:\n"
+                "    sys.stdout.write(file('list.json') or '[]')\n"
+                "elif a[0] == 'api':\n"
+                "    sys.stdout.write('[]')\n")
+
+    def setUp(self):
+        super().setUp()
+        import shepherdr_task.github as github
+        self.github = github
+
+    def calls(self):
+        try:
+            with open(self.gh_log) as f:
+                return [json.loads(x) for x in f]
+        except FileNotFoundError:
+            return []
+
+    def test_rate_limit_403_is_not_a_permission_and_pauses_all_polls(self):
+        t = self.said_ready()
+        self.github_says(checks=[self.PASSED])
+        with open(os.path.join(self.dir, "rate.txt"), "w") as f:
+            f.write('{"message":"API rate limit exceeded for 1.2.3.4"}\n---\n'
+                    "gh: API rate limit exceeded for 1.2.3.4 (HTTP 403)\n")
+        self.assertIsNone(self.github.pr_view(t))
+        calls = self.calls()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][:2], ["pr", "view"])
+        self.assertFalse(any(c[0] == "api" for c in calls))  # never falls through to the REST reads
+        self.assertEqual(self.github.paused_until(), self.clock[0] + self.github.RATE_LIMIT_PAUSE_MS)
+        # while paused, every gh caller is answered locally without reaching GitHub
+        ok, _, err = self.github.gh("pr", "view", "41")
+        self.assertFalse(ok)
+        self.assertIn("rate limit", err.lower())
+        self.assertEqual(len(self.calls()), 1)
+        # once the cooldown ends, polling resumes
+        self.clock[0] += self.github.RATE_LIMIT_PAUSE_MS + 1
+        os.remove(os.path.join(self.dir, "rate.txt"))
+        ok, out, _ = self.github.gh("pr", "list", "--repo", "o/r")
+        self.assertTrue(ok)
+        self.assertEqual(out, "[]")
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_rate_limit_detection_and_reset_time(self):
+        for err in ("API rate limit exceeded for 1.2.3.4 (HTTP 403)",
+                    "You have exceeded a secondary rate limit. (HTTP 403)",
+                    "gh: HTTP 403\nX-RateLimit-Remaining: 0"):
+            self.assertTrue(self.github.rate_limited(err))
+            self.assertFalse(self.github.denied(err))
+        self.assertTrue(self.github.denied("gh: Resource not accessible by personal access token (HTTP 403)"))
+        self.clock[0] = 1_800_000_000_000
+        reset = (self.clock[0] + 7 * 60000) // 1000
+        with open(os.path.join(self.dir, "rate.txt"), "w") as f:
+            f.write(f"API rate limit exceeded\nX-RateLimit-Reset: {reset}\n---\ngh: HTTP 403\n")
+        self.assertIsNone(self.github.pr_view(self.said_ready()))
+        self.assertEqual(self.github.paused_until(), reset * 1000)
+
+    def test_stopped_working_task_skips_branch_lookup(self):
+        t = {"id": 9, "title": "Login", "state": "running", "agents": [], "mode": "worktree",
+             "worktree": self.dir, "branch": "b"}
+        self.store.data["tasks"] = [t]
+        self.live = []  # stopped (or never started): no agent running
+        with unittest.mock.patch.object(self.tick, "github", lambda s: "o/r"):
+            self.tick.seen_pr(self.store, t)
+            self.assertEqual(self.tick.prefetch(self.store), {})
+        self.assertEqual(self.calls(), [])
+        self.assertNotIn("pr_seen", t)
+        # an alive working task still gets its branch looked up
+        self.live = [{"address": "t1", "agent": "claude", "status": {"state": "working"},
+                      "labels": {"shepherdr.role": "worker"}}]
+        t["pr_looked"] = 0
+        with unittest.mock.patch.object(self.tick, "github", lambda s: "o/r"):
+            self.tick.seen_pr(self.store, t)
+        self.assertTrue(any(c[:2] == ["pr", "list"] for c in self.calls()))
+
+    def test_quiet_pull_request_polls_every_five_minutes(self):
+        t = self.said_ready()
+        self.github_says(checks=[self.PASSED])
+        report = {"attention": []}
+        self.assertEqual(self.tick.PR_EVERY, 300_000)
+        views = lambda: [c for c in self.calls() if c[:2] == ["pr", "view"]]
+        self.tick.facts(self.store, t, report)
+        self.assertEqual(len(views()), 1)
+        self.clock[0] += 60_000
+        self.tick.facts(self.store, t, report)
+        self.assertEqual(len(views()), 1)  # quiet: not asked again after a minute
+        self.clock[0] += 240_000
+        self.tick.facts(self.store, t, report)
+        self.assertEqual(len(views()), 2)  # asked again after five minutes
+
+    def test_unchanged_updated_at_skips_review_and_comment_fetches(self):
+        t = self.said_ready()
+        t["state"], t["ready_at"] = "ready", self.clock[0]
+        asked = []
+        v = {"state": "OPEN", "mergeable": "MERGEABLE", "headRefOid": "abc",
+             "statusCheckRollup": [], "updatedAt": "2026-12-23T10:00:00Z"}
+        with unittest.mock.patch.object(self.ghnews, "resting", lambda s, t: {"address": "t1"}), \
+                unittest.mock.patch.object(self.ghnews, "pr_comments", lambda repo, n: asked.append((repo, n)) or []):
+            self.ghnews.pr_news(self.store, t, v, {})
+            self.assertEqual(len(asked), 1)
+            self.clock[0] += self.ghnews.PR_NEWS_EVERY
+            self.ghnews.pr_news(self.store, t, v, {})
+            self.assertEqual(len(asked), 1)  # unchanged updatedAt: no review/comment calls
+            self.clock[0] += self.ghnews.PR_NEWS_EVERY
+            self.ghnews.pr_news(self.store, t, {**v, "updatedAt": "2026-12-23T10:05:00Z"}, {})
+            self.assertEqual(len(asked), 2)  # moved: fetched again
+
+
 class Store:
     """Enough of shepherdr_task.store.Store for the commands, in memory."""
     def __init__(self, tasks):
