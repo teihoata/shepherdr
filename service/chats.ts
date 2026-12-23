@@ -58,6 +58,7 @@ async function withForeground(addr: string, t: any) {
 export class Chats {
   private followed = new Map<string, Followed>();
   private codex = new Set<string>();
+  private keepAddrs = new Set<string>();
   onQuestions: (() => void) | null = null;
 
   constructor(private hub: Hub) {
@@ -72,6 +73,21 @@ export class Chats {
     let f = this.followed.get(addr);
     if (!f) this.followed.set(addr, (f = { reader: readerFor(this.io, addr), pages: new Set(), busy: false, idleSince: Date.now(), ready: false }));
     return f;
+  }
+
+  /** Keep the latest agent message of these terminals readable with no page open (the screens' plain-text asks). */
+  keep(addrs: string[]) {
+    const prev = this.keepAddrs, next = new Set(addrs);
+    this.keepAddrs = next;
+    for (const a of next) if (!prev.has(a)) { this.follow(a); void this.tick(a); }
+    for (const a of prev) if (!next.has(a)) { const f = this.followed.get(a); if (f && !f.pages.size) f.idleSince = Date.now(); }
+  }
+
+  /** The last message its agent wrote in its chat, for a screen's plain-text ask (undefined: none read yet). */
+  latest(addr: string): string | undefined {
+    const items: any[] = this.followed.get(addr)?.reader?.conv?.items ?? [];
+    const m = items.findLast((x) => x.kind === "agent" && typeof x.text === "string" && x.text.trim());
+    return m?.text as string | undefined;
   }
 
   /** Keep live task and Assistant questions available even with their chats closed. */
@@ -155,8 +171,8 @@ export class Chats {
     const f = this.followed.get(addr);
     if (!f) return;
     if (f.busy) { f.again = true; return; }
-    const tracked = this.codex.has(addr);
-    if (!tracked && !f.pages.size && f.idleSince && Date.now() - f.idleSince > 60_000) {
+    const tracked = this.codex.has(addr), kept = this.keepAddrs.has(addr);
+    if (!tracked && !kept && !f.pages.size && f.idleSince && Date.now() - f.idleSince > 60_000) {
       this.followed.delete(addr);
       if (f.soon) clearTimeout(f.soon);
       f.stream?.close();
@@ -166,7 +182,7 @@ export class Chats {
     if (!f.pages.size && f.stream) { f.stream.close(); f.stream = undefined; }
     else void this.stream(addr, f);
     const current = this.hub.terminals.get(addr);
-    if (tracked && !f.pages.size && !f.questions?.length && current?.status?.state !== "working" && current?.status?.state !== "blocked") return;
+    if (tracked && !kept && !f.pages.size && !f.questions?.length && current?.status?.state !== "working" && current?.status?.state !== "blocked") return;
     f.busy = true;
     f.again = false;
     f.last = Date.now();

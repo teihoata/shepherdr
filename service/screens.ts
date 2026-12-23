@@ -7,8 +7,9 @@
 //   "You're driving": Take over sets <name>.you beside the browser's files; the agent's shepherdr-browser AND
 //   shepherdr-desktop refuse to act or read while it is there. Hand back (or "I'm done") removes it and tells the agent to
 //   look again; ten minutes without input hand back by themselves, and say so.
-//   Needs your hands: <name>.hands (the agent asked through its tools), or its report "blocked, auth" while a browser
-//   or desktop is open. Skip tells the agent to find another way.
+//   Needs your hands: <name>.hands (the agent asked through its tools), its report "blocked, auth" while a browser
+//   or desktop is open, or its latest plain-text ask to sign in, solve a captcha, enter a code or pay (plainTextHands).
+//   Skip tells the agent to find another way.
 // Another machine's screens (SHEP-347) come through service/link.ts: its helpers run there over the machine's own link
 // (ssh or its `via` command), and its browser stream and screen server are forwarded from that machine's 127.0.0.1 to
 // this one's. They are view-only until Take over, which sets the same <name>.you there (the agent there is refused).
@@ -54,7 +55,68 @@ export type Who = {
   title?: string;
   /** its agent reports blocked, auth (OSC 7501) */
   auth?: boolean;
+  /** its agent's latest message (a plain-text ask for hands raises the card when a screen is open too) */
+  latest?: string | null;
 };
+
+// ---- plain-text asks for the person's hands (service/screens.ts) ---------------------------------------------
+// An agent that asks the person to sign in, solve a captcha, enter a one-time code or pay in its message, and forgot
+// shepherdr-browser/desktop hands: the open screen raises the same Needs your hands card. Code blocks and quoted or
+// indented lines are not its ask; normal talk about login/auth code (I fixed the login page) stays out.
+const LIST_LINE = /^\s*(?:[-*•]|\d+[.)])\s/;
+const HANDS_NEGATED = /\bplease\s+note\b|\bno need\b|\bnot (?:necessary|needed)\b|\b(?:don['’]?t|do not)\s+(?!forget\b)\w+[^.!?]{0,70}\b(?:sign|log|enter|type|solve|complete|captcha|2fa|mfa|verification|payment|pay|checkout|code)\b|\b(?:no longer|never)\s+(?:need|have to|asks?|requires?)\b/i;
+const HANDS_CODING = /\b(?:add|implement|support|enable|configure|set\s+up|update|fix|refactor|change|rename|remove|delete|test|build|create)\b[^.!?]{0,60}\b(?:sign[\s-]*in|log[\s-]*in|login|captcha|2fa|mfa|one[- ]time|verification code|payment|checkout|auth)\b/i;
+const HANDS_START = /^(?:please\s+|kindly\s+)?(?:sign|log|enter|type|solve|complete|finish|approve|confirm|provide|give|submit|fill|verify|pay|purchase|checkout|handle|pass|do|answer|respond|click|tap|select|get\s+past|get\s+through|deal\s+with|don['’]?t\s+forget\s+to)\b/i;
+const HANDS_REQUEST = /\b(?:please|kindly|can you|could you|would you|will you|need(?:s)? you to|require(?:s)? you to|i need you to|we need you to|help me|assist me|go ahead and|take over and|you(?:\s+will|(?:'|’)?ll)?\s+(?:need to|have to|must)|you must|don['’]?t forget to|(?:is|are)\s+(?:asking|prompting)\s+(?:me|us|you)\s+(?:for|to))\b/i;
+const HANDS_NEED = /\b(?:i|we)\s+(?:also\s+|still\s+|just\s+)?(?:need|want|require)\s+(?:you\s+to\s+|your\s+|the\s+|a\s+|an\s+|this\s+|that\s+|it\s+|some\s+)/i;
+const HANDS_STUCK = /\b(?:stuck|blocked|stopped|held up)\s+(?:on|at|by|waiting for)\b|\b(?:is|are)\s+(?:blocking|holding up|stopping|preventing)\s+(?:me|us)\b/i;
+const HANDS_SIGNIN = /\b(?:sign|log)[\s-]*(?:in|into)\b(?!\s+(?:page|form|button|flow|screen|test|tests|bug|error|code|codebase|component|endpoint|handler|redirect|middleware|feature|logic|module|service|api|route|provider|link|field|input|prompt|dialog|modal|popup|banner|wall|method|option|setting|config|documentation|docs|issue|problem|works?|fails?|failed|is|was|are|were)\b)/i;
+const HANDS_CAPTCHA = /\b(?:captcha|recaptcha|hcaptcha|turnstile|i['’]?m not a robot|not a robot|verify (?:that )?you(?:'|’)?re (?:a )?human|human verification)\b/i;
+const HANDS_CAPTCHA_DO = /\b(?:solv(?:e|ed|ing)|complet(?:e|ed|ing)|enter(?:ed|ing)?|typ(?:e|ed|ing)|fill(?:ed|ing)?(?:\s+in)?|pass(?:ed|ing)?|handl(?:e|ed|ing)|clear(?:ed|ing)?|do(?:es|ne|ing)?|answer(?:ed|ing)?|verify|check(?:ed|ing)?|tick|click|get\s+(?:past|through)|deal\s+with|take\s+care\s+of|finish(?:ed|ing)?|need|want)\b/i;
+const HANDS_CODE = /\b(?:2fa|2[- ]?factor|two[- ]factor|mfa|multi[- ]factor|one[- ]time (?:code|password|pin|token)|otp|verification code|security code|confirmation code|authentication code|auth code|sms code|login code|sign[- ]?in code)\b|\bcode\s+(?:(?:was\s+|has\s+been\s+)?sent\s+to|from|on|for)\s+(?:your|the)\s+(?:phone|mobile|email|authenticator|app)\b/i;
+const HANDS_CODE_DO = /\b(?:enter(?:ed|ing)?|typ(?:e|ed|ing)|provide[ds]?|give|sent|send|tell|read|share|paste|submit|fill|confirm|use|check|get|need|want)\b/i;
+const HANDS_PAYMENT = /\b(?:payment|purchase|checkout|card(?:\s+(?:details|number|info(?:rmation)?))?|credit card|debit card|cvv|cvc|billing(?: details)?|3[- ]?d secure|3ds)\b/i;
+const HANDS_PAY_DO = /\b(?:complet(?:e|ed|ing)|finish(?:ed|ing)?|mak(?:e|ing)|made|confirm(?:ed|ing)?|approv(?:e|ed|ing)|submit(?:ted|ting)?|authoriz(?:e|ed|ing)|authoris(?:e|ed|ing)|enter(?:ed|ing)?|provide[ds]?|fill(?:ed|ing)?(?:\s+in)?|purchas(?:e|ed|ing)|buy|need|want|require)\b/i;
+const HANDS_PAY_VERB = /\bpay(?:ing)?\s+(?:for|the|my|this|it|now|here|with)\b|\b(?:please|can you|could you|need you to|i need you to)\s+pay\b(?!\s+attention\b)/i;
+const HANDS_NOT_OBJECT = /\b(?:captcha|2fa|mfa|two[- ]factor|one[- ]time|verification|security|payment|checkout|card|login|sign[- ]?in|auth)\b(?:\s+[\w-]+){0,3}\s+(?:library|package|module|service|provider|component|tool|plugin|function|class|test|tests|setting|config|option|feature|endpoint|api|handler|codebase|directory|folder|input|field|flow|logic)\b/i;
+
+/** The short "Needs your hands" label when an agent's plain message asks the person to sign in, solve a captcha,
+ *  enter a 2FA/one-time code, or complete a payment. Returns null for anything else. */
+export function plainTextHands(text: string): string | null {
+  // code blocks (fenced or indented) and quoted lines are someone else's words
+  const clean = String(text ?? "")
+    .replace(/^[ \t]*(```|~~~)[\s\S]*?(?:^[ \t]*\1[^\n]*$|(?![\s\S]))/gm, "")
+    .split("\n").filter((l) => l.trim() && !/^\s*>/.test(l) && (LIST_LINE.test(l) || !/^(?: {4}|\t)/.test(l))).join("\n");
+  const parts = clean.split(/(?<=[.!?])\s+|\n+/).map((s) => s.replace(/[*_`#]+/g, "").replace(/\s+/g, " ").trim()).filter(Boolean);
+  let prev: string | null = null;
+  for (const s of parts) {
+    if (HANDS_NEGATED.test(s)) { prev = null; continue; }
+    const asking = HANDS_START.test(s) || HANDS_REQUEST.test(s) || HANDS_NEED.test(s) || HANDS_STUCK.test(s);
+    const coding = HANDS_CODING.test(s);
+    const skipKind = HANDS_NOT_OBJECT.test(s);
+    const signIn = HANDS_SIGNIN.test(s);
+    const captcha = HANDS_CAPTCHA.test(s);
+    const code = HANDS_CODE.test(s);
+    const pay = HANDS_PAYMENT.test(s) || HANDS_PAY_VERB.test(s);
+    const labels: string[] = [];
+    const raw: string | null = coding ? null : signIn ? "Sign in" : captcha && !skipKind ? "Solve the captcha"
+      : code && !skipKind ? (/\b(?:2fa|2[- ]?factor|two[- ]factor|mfa|multi[- ]factor)\b/i.test(s) ? "Enter the 2FA code" : "Enter the verification code")
+      : pay && !skipKind ? "Complete the payment" : null;
+    if (raw) {
+      if (raw === "Sign in") labels.push(raw);
+      else if (raw === "Solve the captcha" && (HANDS_CAPTCHA_DO.test(s) || HANDS_STUCK.test(s))) labels.push(raw);
+      else if (raw.startsWith("Enter the") && (HANDS_CODE_DO.test(s) || HANDS_STUCK.test(s))) labels.push(raw);
+      else if (raw === "Complete the payment" && (HANDS_PAY_DO.test(s) || HANDS_STUCK.test(s) || HANDS_PAY_VERB.test(s))) labels.push(raw);
+    }
+    if (asking && labels.length) return labels[0]!;
+    // "The page is showing a captcha. Please solve it.": an ask about it/this after the thing it names
+    if (asking && !labels.length && prev && /\b(?:it|this|that|one|them|there|help)\b/i.test(s)) return prev;
+    if (labels.length) prev = labels[0]!;
+    else if (raw && !asking) prev = raw;
+    else if (!asking || !prev) prev = null;
+  }
+  return null;
+}
 export type Deps = {
   /** a key's owner, from the service's own lists: "chat:<space id>" and "task:<id>"; null: no such */
   who(key: string): Who | null;
@@ -82,6 +144,8 @@ export type Deps = {
   driver?: DesktopDriver;
   now?(): number;
   env?: Record<string, string | undefined>;
+  /** the screen keys open now (the service keeps their chats' latest messages readable) */
+  seen?(keys: string[]): void;
 };
 
 export const safe = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, "-").replace(/-+/g, "-").replace(/^-/, "").replace(/-$/, "");
@@ -161,9 +225,18 @@ if [ "$Y" = 1 ]; then mkdir -p "$(dirname "$f")" && touch "$f.you"; else rm -f "
   const watch = (key: string, d: 1 | -1) => { const n = (watching.get(key) ?? 0) + d; if (n > 0) watching.set(key, n); else watching.delete(key); deps.changed?.(); };
 
   const isDriving = (name: string) => driving.has(name) || (!far(name) && existsSync(file(name, ".you")));
-  const handsOf = (name: string): { what: string; src?: string; settled?: "done" | "skip"; at?: number } | null => {
+  const handsOf = (name: string): { what: string; src?: string; settled?: "done" | "skip"; at?: number; for?: string } | null => {
     const h = json(read(file(name, ".hands")));
     return h && typeof h.what === "string" ? h : null;
+  };
+  /** the plain-text ask on a screen's latest agent message, when one is open and the ask is not settled for that message */
+  const askedInWords = (w: Who | null, open: boolean, h: { what: string; settled?: "done" | "skip"; at?: number; for?: string } | null) => {
+    if (!w || !open || !w.latest) return null;
+    const what = plainTextHands(w.latest);
+    if (!what) return null;
+    const forMsg = createHash("sha1").update(w.latest).digest("hex");
+    if (h?.settled && h.for === forMsg) return null;
+    return { what, forMsg };
   };
   const agentActive = (name: string) => Math.min(age(file(name, ".used")), age(file(name, ".dused"))) < ACTIVE_MS;
   /** its page in the space's browser, when that browser runs and it has one */
@@ -192,12 +265,15 @@ if [ "$Y" = 1 ]; then mkdir -p "$(dirname "$f")" && touch "$f.you"; else rm -f "
   }
   /** Ends a take-over and settles what the agent asked for. Returns what to tell the agent, if anything. */
   function release(name: string, key: string, how: "back" | "done" | "skip" | "idle"): Send | undefined {
-    const was = isDriving(name), h = far(name) ? null : handsOf(name), open = h && !h.settled ? h : null;
+    const was = isDriving(name), w = key.startsWith("machine:") ? null : deps.who(key);
+    const h = far(name) ? null : handsOf(name);
+    const declared = h && !h.settled ? h : null;
+    const asked = !declared && !far(name) ? askedInWords(w, true, h) : null;
+    const open = declared ?? (asked ? { what: asked.what, for: asked.forMsg } : null);
     driving.delete(name);
     if (far(name)) { farTouched.delete(name); const fw = deps.who(key); if (fw) void youThere(fw, false); }
     else drop(file(name, ".you"));
     if (open && how !== "back" && how !== "idle") { try { writeFileSync(file(name, ".hands"), JSON.stringify({ ...open, settled: how, at: Math.floor(now() / 1000) }) + "\n"); } catch {} }
-    const w = key.startsWith("machine:") ? null : deps.who(key);
     if (!w?.address) return undefined;
     const again = "Look again (snapshot) before you carry on.";
     const text = how === "skip" ? (open ? `The person skipped the step you asked their hands for ("${open.what}"): they won't do it. Find another way, or say plainly what you can't finish without it.` : "")
@@ -225,9 +301,13 @@ if [ "$Y" = 1 ]; then mkdir -p "$(dirname "$f")" && touch "$f.you"; else rm -f "
         const waits = age(file(name, ".waits")) < 30_000;
         if (held === who || waits) info.d = { of: deps.machine, own: false, ...(waits && held && held !== who ? { busy: titleOf(held) } : {}) };
       } else if (existsSync(file(name, ".display"))) info.d = { of: deps.machine, own: true };
-      const h = handsOf(name), w = deps.who(key);
+      const h = handsOf(name), w = deps.who(key), open = !!(info.b || info.d);
       if (h && (!h.settled || now() - (h.at ?? 0) * 1000 < SETTLED_MS)) info.hands = { what: h.what, ...(h.settled ? { settled: h.settled } : {}) };
-      else if (w?.auth && (info.b || info.d)) info.hands = { what: "Sign in" };
+      else if (w?.auth && open) info.hands = { what: "Sign in" };
+      else if (open) {
+        const asked = askedInWords(w, open, h);
+        if (asked) info.hands = { what: asked.what };
+      }
       if (isDriving(name)) info.driver = "you";
       if ((info.b || info.d) && agentActive(name)) { info.active = true; info.driver ??= "agent"; }
       if (info.b || info.d || info.hands || info.driver) out[key] = info;
@@ -284,7 +364,9 @@ if [ "$Y" = 1 ]; then mkdir -p "$(dirname "$f")" && touch "$f.you"; else rm -f "
     }
     if (shared) realScreen = (json((await hd(`machine:${deps.machine}`, null, ["--state"])).out)?.ok) === true;
     for (const [n, f] of [...frames]) if (now() - f.at > 60_000) frames.delete(n);
-    const next = JSON.stringify(screensOf());
+    const snap = screensOf();
+    deps.seen?.(Object.entries(snap).filter(([, i]) => i.b || i.d).map(([k]) => k));
+    const next = JSON.stringify(snap);
     if (next !== last) { last = next; deps.changed?.(); }
   }
   let timer: ReturnType<typeof setInterval> | null = null;

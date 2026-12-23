@@ -217,6 +217,33 @@ test("Needs your hands: asked through the tools, or a sign-in report with a scre
   delete people["task:SHOP-2"]!.auth;
 });
 
+test("a plain-text ask for hands raises Take over while a screen is open; coding talk does not", async () => {
+  const { s } = make();
+  try {
+    people["task:SHOP-2"]!.latest = "Please sign in to the shop so I can continue.";
+    expect(s.screensOf()["task:SHOP-2"]).toBeUndefined();            // no screen open: no card
+    await hbRun(["--task", "shop#2", "--space", "sp1", "get", "url"]);
+    await s.sweep();
+    expect(s.screensOf()["task:SHOP-2"]!.hands).toEqual({ what: "Sign in" });
+    // Take over and "I'm done" settles the auto-raised ask and tells the agent
+    await s.screenAction({ type: "screen", key: "task:SHOP-2", op: "take" });
+    const done = await s.screenAction({ type: "screen", key: "task:SHOP-2", op: "handback", done: true });
+    expect(done.send!.text).toContain('did the step you asked their hands for ("Sign in")');
+    expect(s.screensOf()["task:SHOP-2"]!.hands).toEqual({ what: "Sign in", settled: "done" });
+    // the settled card stays settled for that message; a newer coding message about login/auth is no ask
+    rmSync(join(root, "shop-2.hands"), { force: true });
+    people["task:SHOP-2"]!.latest = "I fixed the login middleware; the auth tests pass.";
+    await s.sweep();
+    expect(s.screensOf()["task:SHOP-2"]!.hands).toBeUndefined();
+    // a captcha ask is caught too
+    people["task:SHOP-2"]!.latest = "Complete the captcha so I can submit the form.";
+    await s.sweep();
+    expect(s.screensOf()["task:SHOP-2"]!.hands).toEqual({ what: "Solve the captcha" });
+  } finally {
+    delete people["task:SHOP-2"]!.latest;
+  }
+});
+
 test("a chat's own agent has its tab in the same browser; a screenshot is saved for the task; another machine says so", async () => {
   const { s } = make();
   expect((await hbRun(["--chat", "--space", "sp1", "open", "http://127.0.0.1:" + srv.port + "/json/list"])).exitCode).toBe(0);

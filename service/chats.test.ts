@@ -145,6 +145,23 @@ test("a chat asked for before a restarted service knows its agent comes once it 
   expect(got.at(-1)?.said).toEqual(["answered while you were away", "and this"]);
 });
 
+// A screen's task with no chat page open still needs its agent's latest message to raise a plain-text ask for hands.
+test("a kept chat reads its latest agent message with no page open", async () => {
+  const id = "0000bbbb-1111-2222-3333-444455556666";
+  writeFileSync(join(home, ".claude", "sessions", "4343.json"), JSON.stringify({ pid: 4343, sessionId: id }));
+  const keptLog = join(home, ".claude", "projects", "-work-demo", `${id}.jsonl`);
+  writeFileSync(keptLog, [
+    JSON.stringify({ type: "user", uuid: "u1", timestamp: "2026-01-01T00:00:00Z", message: { role: "user", content: "hello" } }),
+    JSON.stringify({ parentUuid: null, isSidechain: false, type: "assistant", uuid: "a1", timestamp: "2026-01-01T00:00:01Z", message: { id: "m1", role: "assistant", content: [{ type: "text", text: "Please sign in to the shop." }] } }),
+  ].join("\n") + "\n");
+  const h = hub();
+  feed(h, "restarted", "tk", { address: "tk", state: "live", argv: ["claude"], cwd: "/work/demo", labels: {}, foreground: { name: "claude", pid: 4343, argv: ["claude"], cwd: "/work/demo" } });
+  const chats = new Chats(h);
+  chats.keep(["tk"]);
+  for (let i = 0; i < 40 && chats.latest("tk") !== "Please sign in to the shop."; i++) await Bun.sleep(100);
+  expect(chats.latest("tk")).toBe("Please sign in to the shop.");
+});
+
 // An open chat kept showing "working" when its agent finished with no new line in its log: a status-only change
 // (working to done, same words) is news for its pages too.
 test("an open chat is told when its agent finishes without writing to its log", async () => {
