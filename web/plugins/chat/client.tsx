@@ -6,7 +6,7 @@ import { copyText } from '@client/copy.ts'
 import { dictatedInto, TEXT_IN_CALL, useDictating } from '@client/dictate.tsx'
 import { attr } from '@client/attr.ts'
 import { boxPart, focusBox, focusChat } from '@client/commands.ts'
-import { act, attempt, definePlugin, getDraft, getState, has, notice, openTask, registry, setDraft, setUI, tryAct, useChat, useDraft, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
+import { act, attempt, definePlugin, getDraft, getState, has, notice, openTask, openUsage, registry, setDraft, setUI, tryAct, useChat, useDraft, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
 import { endComposition, isEcho, type Sent } from './echo.ts'
 import { partsOf, placeOutgoing, placesOf, keyOf, readNow, showsAs, type Outgoing } from '@client/outbox.ts'
 import { confirm, openDialog, openMenu } from '@client/overlay.tsx'
@@ -27,7 +27,7 @@ import { replyToTask, SlideHint, useSlide } from './slide.tsx'
 import { dayLabel } from './days.ts'
 import { Markdown, withLinks } from './markdown.tsx'
 import { expandPicked, useMentions } from './mentions.tsx'
-import { modelTyped, useSlash } from './slash.tsx'
+import { modelTyped, usageTyped, useSlash } from './slash.tsx'
 import { dropped, pasted } from './paste.ts'
 import { addPaste, dropPaste, isLongMessage, isLongPaste, joined, peekOf, setPastes, sizeOf, usePastes, type Paste } from './fold.ts'
 import { fineOnly } from './clip.ts'
@@ -1166,6 +1166,12 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
     if (model !== undefined) {
       setText('')
       openAgent(model)
+      return
+    }
+    // nor does Claude Code's /usage: its panel in the terminal would swallow every message after it
+    if (!files?.length && !pastes.length && usageTyped(pick.agent, t)) {
+      setText('')
+      openUsage()
       return
     }
     if (composing.current) endComposition(ref.current)

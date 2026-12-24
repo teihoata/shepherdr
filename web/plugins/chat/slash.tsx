@@ -2,7 +2,8 @@
 // own commands that match, its CLI's and (Claude Code) the person's own commands and skills, from /api/commands
 // (core/slash.js). The same popup and keys as the # and @ list (mentions.tsx): Up/Down, Enter or Tab take one into
 // the box, Escape closes, a tap takes one (the box keeps the keyboard). Whatever is sent goes to the agent as typed,
-// except /model, which opens the agent picker (modelTyped).
+// except /model, which opens the agent picker (modelTyped), and Claude Code's /usage, /stats and /cost, which open the
+// Usage view (core/slash.js usageTyped).
 import { useEffect, useLayoutEffect, useState, type KeyboardEvent, type RefObject } from 'react'
 import * as SL from '@core/slash.js'
 import { Row } from '@client/ui.tsx'
@@ -53,6 +54,9 @@ export function modelTyped(text: string): string | undefined {
   const m = /^\/model(?:\s+(\S+))?\s*$/i.exec(text.trim())
   return m ? (m[1] ?? '') : undefined
 }
+
+/** "/usage", "/stats" or "/cost" alone in a Claude Code chat's box: opens the Usage view, never sent */
+export const usageTyped = (agent: string | null | undefined, text: string): boolean => S.usageTyped(agent, text)
 
 /** the "/" list of a chat's message box: what it shows over the box, and its keys */
 export function useSlash(chatKey: string, text: string, setText: (t: string) => void, ref: RefObject<HTMLTextAreaElement | null>) {

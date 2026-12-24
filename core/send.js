@@ -129,6 +129,15 @@ export function inputLine(screen) {
   return null;
 }
 
+// A panel of Claude Code's own over its box (/usage, /stats: "←/→ to switch · esc to close"): hc send answers ok, but the
+// panel swallows the words. Read off the screen's last lines, and only while no box shows.
+export function panelOpen(screen) {
+  if (inputLine(screen) !== null) return false;
+  return String(screen ?? "").split("\n").map((l) => l.trim()).filter(Boolean).slice(-3).some((l) => /\besc to close\b/i.test(l));
+}
+// Nothing is typed and no key closes it (AGENTS.md "Nothing that risks a ban"): the person closes it.
+export const PANEL = "Claude Code has a panel open in its terminal, so this wasn't sent. Open the terminal, press Esc, then send it again.";
+
 // The words a message shows in Claude Code's box by: its first line that isn't a sent file's path or a tag line (a
 // picture becomes "[Image #1]", a long paste "[Pasted text #1 +12 lines]").
 function wordsLine(body) {
@@ -191,6 +200,8 @@ export async function settleBox(io, addr, body, opts = SETTLE) {
 // typed twice. -> hc's result; stuck: still in the box.
 export async function sendTyped(io, addr, kind, body, opts = SETTLE, again = false) {
   if (kind !== "claude") return io.hc(["send", addr, body]);
+  const now = await io.hc(["read", addr, "--lines", "0"]).catch(() => null);
+  if (now?.code === 0 && panelOpen(now.stdout)) return { code: 1, stdout: "", stderr: PANEL };
   if (again) {
     const box = await boxOf(io, addr);
     if (holds(box, body, true)) {

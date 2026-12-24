@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Chat, Message, Snapshot, Task } from '../shared/types.ts'
 import { withLinks } from '../../service/artifact-links.ts'
-import { commandList } from '../../core/slash.js'
+import { commandList, usageTyped } from '../../core/slash.js'
 import { sandboxPage } from '../../service/mcp-apps.ts'
 import { cspOf } from '../../service/mcp/records.ts'
 import { loopbackLink, notRunning } from '../../service/local-pages.ts'
@@ -105,6 +105,20 @@ const analytics = { on: true, noted: false }
 let demoVoiceKey = ''
 
 const H = 3600_000
+/** the Usage view's numbers (service/usage.ts), fictional */
+function demoUsage() {
+  const t = (k: number, share = 1) => {
+    const r = (x: number) => Math.round(x * k * share)
+    const v = { input: r(41_200), output: r(512_000), cacheWrite: r(3_900_000), cacheRead: r(88_400_000), replies: r(640) }
+    return { ...v, total: v.input + v.output + v.cacheWrite + v.cacheRead }
+  }
+  const win = (k: number, sessions: number) => ({
+    ...t(k), sessions, moreSpaces: k > 5 ? 2 : 0,
+    models: ([['Opus 5.6', 0.71], ['Sonnet 5.6', 0.19], ['Fable 5.2', 0.08], ['Haiku 5.5', 0.02]] as const).map(([name, share]) => ({ name, ...t(k, share) })),
+    spaces: ([['shop', 0.48], ['garden', 0.27], ['blog', 0.17], ['Everything', 0.08]] as const).map(([name, share]) => ({ name, ...t(k, share) })),
+  })
+  return { at: Date.now(), host: 'mini', windows: { '5h': win(1, 6), '24h': win(3.4, 17), '7d': win(16, 74) } }
+}
 function demoAnalytics(days: number) {
   const k = days === 1 ? 0.2 : days === 30 ? 4 : 1
   const r = (x: number) => Math.round(x * k)
@@ -174,6 +188,8 @@ function action(a: Record<string, any>): unknown {
     if (a.do === 'delete') return { ok: true, deleted: { 'this machine': true, mini: true } }
     return { ok: true }
   }
+  // /usage never goes to the agent (service/actions.ts)
+  if (a.type === 'send' && usageTyped('claude', a.text)) return { ok: true, view: 'usage' }
   // #1560: a message held for the agent's turn waits here until Send now (or goes with Remove)
   if (a.type === 'send' && a.hold) {
     held.set(a.cid, a)
@@ -374,6 +390,7 @@ Bun.serve<Sock['data'], never>({
       }
     }
     if (path.startsWith('/demo/local-page')) return new Response('<!doctype html><meta name="viewport" content="width=device-width"><title>Workbench</title><h1 style="font:600 20px system-ui;margin:24px">Workbench · Waiting for you</h1>', { headers: { 'content-type': 'text/html' } })
+    if (path === '/api/usage') return Response.json(demoUsage())
     if (path === '/api/me') return Response.json({ login: 'sam', off: [] })
     // the # list's spaces (service/main.ts reachOf): every space but Everything, this machine's and the others'
     // the / list's commands (service/main.ts, core/slash.js): Claude Code's, and one of the person's own

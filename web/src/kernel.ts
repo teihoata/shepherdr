@@ -963,6 +963,9 @@ export function openSettings(scope = 'all', sec: string | null = null, repo: str
   setUI({ settings: { scope, sec, ...(repo ? { repo } : {}) }, drawer: false })
 }
 
+/** the Usage view (web/plugins/usage), wherever the person is: over the chat they typed /usage in */
+export const openUsage = () => registry.commands.find((c) => c.id === 'usage.open')?.run()
+
 /** the list is hidden: by its button, or by an open pane on a narrow window */
 export const sideHidden = (ui: UI) => ui.phone || ui.sideOff || (ui.narrow && !!ui.pane)
 

@@ -24,6 +24,7 @@ import { execTemplate, ownId, withoutSpace } from "./spaces.ts";
 import * as MA from "../core/machine-add.js";
 import { exec } from "./model.ts";
 import { FIND } from "../core/chat-log.js";
+import { usageTyped } from "../core/slash.js";
 import { spawn } from "./spawn.ts";
 import { askRecap } from "./recap.ts";
 
@@ -625,6 +626,11 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
   if (b?.type === "keys" && typeof b.chat === "string" && Array.isArray(b.keys) && b.keys.length <= 32 && b.keys.every((k: unknown) => typeof k === "string" && k.length <= 40)) {
     const res = await hc(["keys", chat(b.chat), ...b.keys]);
     return { ok: res.code === 0 };
+  }
+  if (b?.type === "send" && !(Array.isArray(b.attachments) && b.attachments.length)) {
+    // /usage, /stats, /cost never reach Claude Code (core/slash.js usageTyped): the page opens its Usage view instead
+    const at = typeof b.chat === "string" ? compat.addrOf(b.chat) : b.addr, t = at ? hub.terminals.get(at) : null;
+    if (usageTyped(t ? kindOf(t) : null, b.text)) return { ok: true, view: "usage" };
   }
   if (b?.type === "send" && typeof b.chat === "string" && b.chat.startsWith("p:") && !compat.addrOf(b.chat)) return startFresh(hub, b, compat);
   if (b?.type === "send" && typeof b.chat === "string" && b.chat.startsWith("p:")) {

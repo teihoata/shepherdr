@@ -35,6 +35,7 @@ import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, sc
 import { ensureShell, type ShellAt } from "./shells.ts";
 import { Chats } from "./chats.ts";
 import { act, findMachines, hc as hcRun } from "./actions.ts";
+import { UsageLogs } from "./usage.ts";
 import { analyticsAction, howOf, noteVersion, record as note } from "./analytics.ts";
 import { AgentWatch } from "./watch.ts";
 import { Compat, activity, newsKey, placeKey } from "./compat.ts";
@@ -150,6 +151,7 @@ const ownLink = () => (me ? webLink(me.dns, hp) : null);
 const live = new Live(hub, store, () => me, VERSION, ownLink);
 live.web = webBuild(WEB);
 const compat = new Compat();
+const usage = new UsageLogs();
 const model = new Model(hub, live);
 live.chats = new Chats(hub);
 live.compat = compat;
@@ -668,7 +670,11 @@ const voiceIO: VoiceIO = {
       return out;
     } finally { f.stop(); }
   },
-  async send(key, text) { await act(hub, { type: "send", chat: key, text, human: true }, compat); note("message.sent", { chat: key, how: "talk" }); },
+  async send(key, text) {
+    const r: any = await act(hub, { type: "send", chat: key, text, human: true }, compat);
+    if (r?.view) throw new Error("That isn't sent to the agent: token usage is in Settings › Usage.");
+    note("message.sent", { chat: key, how: "talk" });
+  },
   async action(body) {
     const answeredAt = Date.now();
     const r = await doAction(body);
@@ -959,7 +965,7 @@ async function doAction(body: any): Promise<Response> {
     const onTask = TASK_ACTS.has(body?.type) && ref ? compat.taskOf(ref) : null;
     const r = await act(hub, body, compat);
     // personal analytics: that it happened and how, never what was said (service/analytics.ts)
-    if (body?.type === "send" && typeof body.chat === "string" && !body.was) note("message.sent", { chat: body.chat, how: howOf(body.how) });
+    if (body?.type === "send" && typeof body.chat === "string" && !body.was && !(r as any)?.view) note("message.sent", { chat: body.chat, how: howOf(body.how) });
     else if (body?.type === "answer" && typeof body.chat === "string")
       note("question.answered", { chat: body.chat, how: body.byVoice || body.talk ? "talk" : typeof body.choice === "number" || Array.isArray(body.choices) ? "pick" : "typed" });
     // the list of spaces changed (renamed, removed): shown in the answer's snapshot, not at the next event
@@ -1217,6 +1223,11 @@ const server = Bun.serve<{ who: string }>({
         }
       } catch (err) { return json({ error: (err as Error).message }, 400); }
       return json({ error: "Ask for ls, read, file, zip, put or mv." }, 400);
+    }
+    if (path === "/api/usage" && req.method === "GET") {
+      // tokens counted from Claude Code's own session logs on this machine (service/usage.ts), never the plan's limits
+      try { return json({ host: host.me?.name ?? null, ...(await usage.read(compat.namedSpaces(), url.searchParams.get("refresh") === "1")) }); }
+      catch (err) { return json({ error: (err as Error).message }, 500); }
     }
     if (path === "/api/activity") {
       const addr = compat.addrOf(url.searchParams.get("chat") ?? "");
