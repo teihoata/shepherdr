@@ -110,6 +110,8 @@ export interface Registry {
     scheduled?: FC<{ place: string }>
     /** a page as a picture tile: in a chat, on a review card, in the Artifacts grid (artifacts) */
     tile?: FC<{ id: string }>
+    /** Settings › Usage, first: tokens used, by model and space (usage) */
+    usage?: FC
     /** search: one box for spaces, tasks and artifacts */
     search?: FC<{ close: () => void }>
     /** the picker row a dialog shows for an agent choice lives in picker.tsx; the settings window in settings.tsx */
@@ -962,6 +964,9 @@ export function togglePane(pane: string | null) {
 export function openSettings(scope = 'all', sec: string | null = null, repo: string | null = null) {
   setUI({ settings: { scope, sec, ...(repo ? { repo } : {}) }, drawer: false })
 }
+
+/** the Usage view (web/plugins/usage), wherever the person is: over the chat they typed /usage in */
+export const openUsage = () => registry.commands.find((c) => c.id === 'usage.open')?.run()
 
 /** the list is hidden: by its button, or by an open pane on a narrow window */
 export const sideHidden = (ui: UI) => ui.phone || ui.sideOff || (ui.narrow && !!ui.pane)

@@ -2,7 +2,7 @@
 // is the trouble, and keeps its words for Retry when it did not go through. Files go up as they are attached; a
 // message waits for its files, and for the ones sent before it in its chat.
 import type { ReplyQuote } from '@shared/types.ts'
-import { act, getState, holdReload, notice, setOutbox, setUI, type Outgoing } from './kernel.ts'
+import { act, getState, holdReload, notice, openUsage, setOutbox, setUI, type Outgoing } from './kernel.ts'
 import { anchorOf, priorOf, reasonOf, SEND_TIMEOUT } from './outbox.ts'
 import { postFile, retrying } from './uploads.ts'
 
@@ -109,7 +109,7 @@ async function deliver(cid: string, pending: Promise<string>[]) {
     if (!o || o.state !== 'sending') return
     // a reload now would cut it off on its way
     const release = holdReload()
-    let r: { waiting?: boolean; waitsFor?: Outgoing['waitsFor']; at?: number }
+    let r: { waiting?: boolean; waitsFor?: Outgoing['waitsFor']; at?: number; view?: string }
     try {
       r = await retrying(
         () => act<typeof r>({ type: 'send', chat: o.chat, text: o.text, attachments: files.map((f) => f.path), cid, ...(o.reply?.task ? { replyTask: o.reply.task } : { reply: o.reply?.id }), human: true, ...(o.hold ? { hold: true } : {}), ...(o.was ? { was: o.was } : {}), ...(o.how ? { how: o.how } : {}) }, AbortSignal.timeout(SEND_TIMEOUT)),
@@ -118,6 +118,12 @@ async function deliver(cid: string, pending: Promise<string>[]) {
       )
     } finally {
       release()
+    }
+    // /usage and the like never went to the agent (service/actions.ts): the app shows its own view, no message left behind
+    if (r?.view === 'usage') {
+      dropOut(cid)
+      openUsage()
+      return
     }
     const serverAt = typeof r?.at === 'number' ? r.at : undefined
     patch((x) => ({ state: 'sent', error: undefined, offline: undefined, serverAt, ...(x.queued || x.wentAt ? {} : { waiting: r?.waiting || undefined, waitsFor: (r?.waiting && r.waitsFor) || undefined }) }))

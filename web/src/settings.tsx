@@ -525,8 +525,11 @@ function noUsageOf(limits: Snapshot['machines'][number]['limits']): [string, str
 function Usage({ snap }: { snap: Snapshot }) {
   const plans = snap.config?.plans ?? []
   const noUsage = noUsageOf((snap.machines.find((m) => m.here) ?? snap.machines[0])?.limits)
+  const Tokens = registry.views.usage
   return (
     <>
+      {Tokens && <Tokens />}
+      <h3>Plans</h3>
       <p className="hint">How much of each plan your agents have used.</p>
       {plans.map((p) => (
         <div className="mcard" key={p.name}>

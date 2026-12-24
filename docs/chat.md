@@ -42,6 +42,22 @@ An agent with no such shell (none that Shepherdr starts today) can't run it: the
 
 For more than a line or two, your own terminal is the better place: the space's name menu › Terminal, or Ctrl+`.
 
+## Usage
+
+`/usage`, `/stats` or `/cost` in a Claude Code chat opens Usage over the chat; nothing goes to the agent. (Claude Code
+would open its own panel in the terminal, which shows nothing in the chat and swallows every message after it.) It is
+in Settings › Usage and in the palette too.
+
+- It shows the last 5 hours, 24 hours or 7 days: total tokens, output, input, cache write, cache read, replies (one
+  answer of the model, each step with a tool is one) and sessions, then each model's and the top spaces' share, and
+  tasks that stopped at their agent's limit.
+- The numbers are counted from Claude Code's own logs (`~/.claude/projects`) on the machine that serves Shepherdr
+  (`GET /api/usage`, `service/usage.ts`). Agents on other machines, and Codex and the rest, are not in them. The logs
+  are read again after 30 seconds, or at once with Refresh.
+- Your plan's limits are not here: type `/usage` in the agent's terminal to see those, then press Esc.
+- If a panel like that is open in an agent's terminal, a message from the app is not sent and says so. Open the
+  terminal, press Esc, then Retry.
+
 ## Keys
 
 | Keys | What they do |

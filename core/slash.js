@@ -6,13 +6,13 @@
 export const CLAUDE = [
   ["add-dir", "Add a working folder"], ["agents", "Manage subagents"], ["clear", "Start a new conversation"],
   ["compact", "Summarize the conversation to free context"], ["config", "Open settings"], ["context", "Show context use"],
-  ["cost", "Show this session's cost"], ["doctor", "Check the installation"], ["effort", "Set the effort level"],
+  ["cost", "Show token usage"], ["doctor", "Check the installation"], ["effort", "Set the effort level"],
   ["export", "Export the conversation"], ["fast", "Turn fast mode on or off"], ["help", "Show help"], ["hooks", "Manage hooks"],
   ["init", "Write a CLAUDE.md for this project"], ["login", "Sign in"], ["logout", "Sign out"], ["mcp", "Manage MCP servers"],
   ["memory", "Edit memory files"], ["model", "Choose the model"], ["permissions", "Manage tool permissions"],
   ["plugin", "Manage plugins"], ["resume", "Resume another conversation"], ["review", "Review a pull request"],
   ["rewind", "Go back to an earlier point"], ["status", "Show version, model and account"], ["theme", "Change the theme"],
-  ["usage", "Show plan usage"],
+  ["usage", "Show token usage"],
 ];
 export const CODEX = [
   ["model", "Choose the model and effort"], ["approvals", "Choose what runs without asking"], ["review", "Review changes"],
@@ -38,6 +38,13 @@ export const MENU = {
   agy: new Set(["model", "effort", "mcp", "agents", "usage"]),
   opencode: new Set(["model", "sessions", "agent", "mcp"]),
 };
+
+// Claude Code's commands that open its usage panel. The panel shows nothing in the chat and swallows every message
+// after it until someone presses Esc in the terminal, so they never reach the agent: the app opens its own Usage view.
+const USAGE = /^\s*\/(?:usage|stats|cost)\s*$/i;
+
+/** "/usage", "/stats" or "/cost" alone, for a Claude Code agent (kind null: not known yet, a chat without its agent). */
+export const usageTyped = (kind, text) => (kind ?? "claude") === "claude" && USAGE.test(String(text ?? ""));
 
 // The person's own commands and skills, on the agent's machine: "name<TAB>description" lines.
 export const SCAN = `

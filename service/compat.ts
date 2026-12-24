@@ -251,6 +251,8 @@ export class Compat {
   /** A space by its id: its folder and machine. */
   spaceOf(id: string) { const s = this.spaceList.find((x) => x.id === id); return s ? { id: s.id, folder: s.folder, machine: s.machine ?? null } : null; }
   /** Every space: its folder and machine (the worktree dialog's "open" marks). */
+  /** This machine's spaces by folder, with the names people see (service/usage.ts). */
+  namedSpaces() { return this.spaceList.filter((s) => !s.machine).map((s) => ({ name: spaceName(s) as string, folder: s.folder as string })); }
   allSpaces() { return this.spaceList.map((s) => ({ id: s.id as string, folder: s.folder as string, machine: (s.machine ?? null) as string | null })); }
 
   /** The tasks a chat's messages can mention (#HAT-1): its folder's, on its machine, as the window's chat has them. */
