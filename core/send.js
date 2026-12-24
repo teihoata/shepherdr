@@ -136,7 +136,7 @@ export function panelOpen(screen) {
   return String(screen ?? "").split("\n").map((l) => l.trim()).filter(Boolean).slice(-3).some((l) => /\besc to close\b/i.test(l));
 }
 // Nothing is typed and no key closes it (AGENTS.md "Nothing that risks a ban"): the person closes it.
-export const PANEL = "Claude Code has a panel open in its terminal, so this wasn't sent. Open the terminal, press Esc, then send it again.";
+export const PANEL = "Press Esc in its terminal first: a panel is open there.";
 
 // The words a message shows in Claude Code's box by: its first line that isn't a sent file's path or a tag line (a
 // picture becomes "[Image #1]", a long paste "[Pasted text #1 +12 lines]").

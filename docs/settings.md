@@ -11,7 +11,7 @@ Settings is one window. Open it from the foot of the list. On a phone it is a li
 | Tasks | Review by a second agent, Merge ("When I mark it as done", "When all checks pass", "Right away"), Proof |
 | Secrets | Add or replace a secret. Agents use it by name and never see it |
 | Machines | Each machine's agents, processor, memory and disk. Add a machine. Open desktop, where a machine has one |
-| Usage | How much of each plan your agents have used, with reset times |
+| Usage | The tokens Claude Code used in the last 5 hours, 24 hours and 7 days ([chat.md](chat.md#usage)), then how much of each plan your agents have used, with reset times |
 | Plugins | A switch for Terminal, Screens, Voice, Schedules and Reactions ([Plugins](plugins.md)) |
 | Personal analytics | How you use Shepherdr, kept only on your machines: on or off, your numbers, see, export or delete it ([analytics.md](analytics.md)) |
 

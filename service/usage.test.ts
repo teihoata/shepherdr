@@ -90,7 +90,7 @@ test("a model's name as people say it", () => {
 });
 
 test("a session's space: the closest one, a task's worktree by its repo, never everything under home", () => {
-  const spaces = [{ name: "Everything", folder: "/home/sam" }, { name: "Shop", folder: "/home/sam/dev/shop" }, { name: "Web", folder: "/home/sam/dev/shop/web" }];
+  const spaces = [{ name: "No folder", folder: "" }, { name: "Everything", folder: "/home/sam/" }, { name: "Shop", folder: "/home/sam/dev/shop" }, { name: "Web", folder: "/home/sam/dev/shop/web" }];
   const of = (cwd: string) => spaceFor(cwd, spaces, "/home/sam");
   expect(of("/home/sam/dev/shop/web/src")).toBe("Web");
   expect(of("/home/sam/dev/shop-two")).toBe("shop-two");

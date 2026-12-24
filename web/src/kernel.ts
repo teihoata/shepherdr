@@ -110,6 +110,8 @@ export interface Registry {
     scheduled?: FC<{ place: string }>
     /** a page as a picture tile: in a chat, on a review card, in the Artifacts grid (artifacts) */
     tile?: FC<{ id: string }>
+    /** Settings › Usage, first: tokens used, by model and space (usage) */
+    usage?: FC
     /** search: one box for spaces, tasks and artifacts */
     search?: FC<{ close: () => void }>
     /** the picker row a dialog shows for an agent choice lives in picker.tsx; the settings window in settings.tsx */

@@ -69,7 +69,7 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 
 | Place | What goes there |
 |---|---|
-| `views` | The parts of a thread: `messages`, `box`, `taskHead`, `taskTop`, `scheduled`, `tile`, `search` |
+| `views` | The parts of a thread: `messages`, `box`, `taskHead`, `taskTop`, `scheduled`, `tile`, `usage`, `search` |
 | `header`, `taskHeader` | Buttons in a chat's or a task's header (Artifacts, Screen while an agent has a browser or desktop open, then Tasks last where its pane's Close lands; Terminal is a menu row and Screen keeps its menu row too) |
 | `panes` | What the right-hand pane can show |
 | `bar` | The phone's bottom bar |

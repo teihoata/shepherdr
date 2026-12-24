@@ -141,7 +141,7 @@ const openView = () => void openForm(({ close }) => (
 export default definePlugin({
   name: 'usage',
   setup(reg) {
-    reg.settings.push({ name: NAME, icon: 'gauge', order: 85, scope: 'all', View: UsageView })
+    reg.views.usage = UsageView
     reg.commands.push({ id: 'usage.open', title: 'Open Usage', area: 'General', icon: 'gauge', words: 'tokens stats cost claude spend model limit', run: openView })
   },
 })

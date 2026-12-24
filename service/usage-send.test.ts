@@ -47,7 +47,7 @@ test("other words, and another CLI's /usage, go to the agent as typed", async ()
 
 test("a message while Claude Code's panel is open is refused with why; no key is pressed", async () => {
   const w = world("claude-code", PANEL);
-  await expect(w.say("hello")).rejects.toThrow("press Esc");
+  await expect(w.say("hello")).rejects.toThrow("Press Esc in its terminal");
   expect(w.sent).toEqual([]);
   expect(w.calls()).not.toMatch(/^(keys|interrupt)/m);
   // the words in a reply are no panel while the box shows

@@ -1,6 +1,6 @@
 /* the Usage view (client.tsx): the design system's tiles and meters, and one row per model or space */
 .uhead{display:flex;align-items:center;gap:8px}.uhead .hint{flex:1;min-width:0;text-align:right;font-variant-numeric:tabular-nums}
-.stats.usage{grid-template-columns:repeat(auto-fill,minmax(7.5rem,1fr))}
+.stats.usage{grid-template-columns:repeat(auto-fill,minmax(6.5rem,1fr))}
 .ulist{display:grid;gap:12px;margin:8px 0 0;padding:0;list-style:none}
 .ulist li{display:grid;grid-template-columns:minmax(0,1fr) auto 4rem;gap:4px 8px;align-items:baseline;font-size:var(--sec);line-height:var(--secl)}
 .ulist b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

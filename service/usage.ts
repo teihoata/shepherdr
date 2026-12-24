@@ -7,6 +7,7 @@
 import { open, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { Named, Tokens, Usage, WindowName } from "../web/shared/usage.ts";
+import { folderKey } from "../core/spaces.js";
 import { HOME } from "./paths.ts";
 
 const H = 3600_000;
@@ -36,7 +37,8 @@ export function modelName(id: string): string {
  *  own folder's name. A space on the home folder takes only sessions started right there. */
 export function spaceFor(cwd: string, spaces: SpaceAt[], home = HOME): string {
   if (!cwd) return "Unknown folder";
-  const within = spaces.filter((s) => cwd === s.folder || (s.folder !== home && cwd.startsWith(`${s.folder.replace(/\/$/, "")}/`))).sort((a, b) => b.folder.length - a.folder.length)[0];
+  // (a space with no folder kept is nowhere: its empty prefix would take everything)
+  const within = spaces.map((s) => ({ ...s, folder: folderKey(s.folder, home) as string })).filter((s) => s.folder && (cwd === s.folder || (s.folder !== home && cwd.startsWith(`${s.folder}/`)))).sort((a, b) => b.folder.length - a.folder.length)[0];
   if (within) return within.name;
   const repo = /\/shepherdr\/worktrees\/([^/]+)/.exec(cwd)?.[1];
   if (repo) return spaces.find((s) => basename(s.folder) === repo)?.name ?? repo;
@@ -75,6 +77,7 @@ export class UsageLogs {
   private async scan() {
     const at = this.now(), since = at - LONGEST, seen = new Set<string>();
     const names = await readdir(this.root, { recursive: true }).catch(() => [] as string[]);
+    // one at a time: more at once is no faster and holds up the service's other work
     for (const name of names) {
       if (!name.endsWith(".jsonl")) continue;
       const path = join(this.root, name), s = await stat(path).catch(() => null);
