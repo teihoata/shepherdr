@@ -117,7 +117,25 @@ function demoUsage() {
     models: ([['Opus 5.6', 0.71], ['Sonnet 5.6', 0.19], ['Fable 5.2', 0.08], ['Haiku 5.5', 0.02]] as const).map(([name, share]) => ({ name, ...t(k, share) })),
     spaces: ([['shop', 0.48], ['garden', 0.27], ['blog', 0.17], ['Everything', 0.08]] as const).map(([name, share]) => ({ name, ...t(k, share) })),
   })
-  return { at: Date.now(), host: 'mini', windows: { '5h': win(1, 6), '24h': win(3.4, 17), '7d': win(16, 74) } }
+  const now = Date.now()
+  return {
+    at: now, host: 'mini', windows: { '5h': win(1, 6), '24h': win(3.4, 17), '7d': win(16, 74) },
+    quotas: [
+      { provider: 'claude', label: 'Claude Code', status: 'ok', dashboardUrl: 'https://claude.ai/settings/usage', windows: [
+        { label: '5-hour', usedPct: 28, remainingPct: 72, resetsAt: now + (2 * 60 + 14) * 60_000 },
+        { label: '7-day', usedPct: 84, remainingPct: 16, resetsAt: now + (3 * 24 + 4) * 3_600_000 },
+      ] },
+      { provider: 'opencode', label: 'OpenCode Go', status: 'ok', dashboardUrl: 'https://opencode.ai/console', windows: [
+        { label: '5-hour', usedPct: 9, remainingPct: 91, resetsAt: now + 4 * 3_600_000 },
+        { label: 'Weekly', usedPct: 81, remainingPct: 19, resetsAt: now + 2 * 24 * 3_600_000 },
+        { label: 'Monthly', usedPct: 96, remainingPct: 4, resetsAt: now + 23 * 24 * 3_600_000, detail: 'Limit almost reached' },
+      ] },
+      { provider: 'gemini', label: 'Gemini / Antigravity', status: 'ok', windows: [
+        { label: 'Gemini Models · 5-hour', usedPct: 5, remainingPct: 95, resetsAt: now + (4 * 60 + 19) * 60_000 },
+        { label: 'Gemini Models · Weekly', usedPct: 8, remainingPct: 92, resetsAt: now + 22 * 3_600_000 },
+      ] },
+    ],
+  }
 }
 function demoAnalytics(days: number) {
   const k = days === 1 ? 0.2 : days === 30 ? 4 : 1
