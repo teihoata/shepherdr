@@ -1,6 +1,8 @@
 // A link that points at this same app (an artifact's, a task's or a space's own address, what `shepherdr-artifact link`
 // prints) opens inside the app without a reload, and Back returns to the previous view (SHEP-339). Only links to
-// other sites open a new tab.
+// other sites open a new tab. A link to one of the app's own served files opens the viewer or saves it through the
+// app, never navigating the page (or an installed PWA) onto a raw file (SHEP-31).
+import { appFileLink, type AppFileLink } from './appfile.ts'
 
 /** the app's own folder: `/shepherdr/` for `/shepherdr/`, `/shepherdr/index.html` or `/shepherdr` */
 const base = (path: string) => path.replace(/\/index\.html$/, '/').replace(/\/?$/, '/')
@@ -39,14 +41,26 @@ export interface LinkClick {
   preventDefault(): void
 }
 
+export type FileLinkHandler = (link: AppFileLink) => void
+
 /** a plain click (no modifier: a ctrl or cmd click still opens a new tab) on a link, caught: `open` gets this app's
-    links, and another site's link without a target opens in a new tab rather than in place of the app */
-export function catchLink(e: LinkClick, here: string, open: (u: URL) => void, newTab: (href: string) => void): boolean {
+    links, `file` gets links to the app's own served files (and whether the anchor also says download), and another
+    site's link without a target opens in a new tab rather than in place of the app */
+export function catchLink(e: LinkClick, here: string, open: (u: URL) => void, newTab: (href: string) => void, file?: FileLinkHandler): boolean {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false
   const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
-  if (!a || a.hasAttribute('download')) return false
+  if (!a) return false
   const href = a.getAttribute('href')!
   if (href.startsWith('#')) return false
+  if (file) {
+    const f = appFileLink(href, here)
+    if (f) {
+      e.preventDefault()
+      file(a.hasAttribute('download') && !f.download ? { ...f, download: true } : f)
+      return true
+    }
+  }
+  if (a.hasAttribute('download')) return false
   const u = appLink(href, here)
   if (u) {
     e.preventDefault()

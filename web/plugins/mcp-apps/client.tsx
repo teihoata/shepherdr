@@ -7,6 +7,7 @@
 // (dock.ts); on a phone, or in a task's thread already in that pane, it takes the screen with the message box at its
 // foot, so the person can still write to the agent.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { BLOCKED_SAVE } from '@client/download.ts'
 import { definePlugin, getDraft, getState, notice, registry, setDraft, setUI, useUI, type Thread } from '@client/kernel.ts'
 import { placeholderOf } from '@client/App.tsx'
 import { Btn, Hd, I, IB, cx } from '@client/ui.tsx'
@@ -367,7 +368,11 @@ function AppView({ msg, chat, thread }: { msg: Message; chat: Chat; thread: Thre
             notice(`The ${msg.app?.server ?? ''} view wants to save ${files.length === 1 ? files[0].name : `${files.length} files`}`, { act: { label: 'Show', run: () => box.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }) } })
             const yes = await new Promise<boolean>((answer) => setDl({ files, answer }))
             if (!yes) throw { code: -32000, message: 'The person said no.' }
-            save(files)
+            const how = await save(files)
+            if (how === 'blocked') {
+              notice(BLOCKED_SAVE, { tone: 'error' })
+              throw { code: -32000, message: BLOCKED_SAVE }
+            }
           } finally {
             saving.current = false
             setDl(null)

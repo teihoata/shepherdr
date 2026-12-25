@@ -35,7 +35,10 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
   viewer chat attachments use: Markdown formatted, text, code, logs, CSV, JSON and diffs as monospace, PDF and HTML
   in a frame, and pictures. A file that can't be loaded says so in the viewer, and Share / Save is last in its bar.
   Drop files from your computer on a folder to put them there; drag a file or folder onto another folder to move it (on
-  a computer). A right click, or a long press on a phone, has Download: a file as it is, a folder as a zip.
+  a computer). A right click, or a long press on a phone, has Download: a file as it is, a folder as a zip. Downloads
+  and links to files the app serves use the device's share sheet where it has one (installed home-screen apps too),
+  so a download never replaces the app with a raw file page; an installed iPhone/iPad app that can't share files says
+  so instead of navigating away.
 - Only inside the space's folder: a path never leaves it, and a link that leads out of it is shown greyed and never
   followed. `.git` is left out of the tree and of a zip. Dropped folders aren't uploaded: zip them first.
 - Sizes: text shows its first 400 KB. On the machine that serves Shepherdr, an upload is at most 100 MB. On another

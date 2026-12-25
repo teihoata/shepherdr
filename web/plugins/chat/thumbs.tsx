@@ -5,6 +5,9 @@
 // monospace, and PDF or HTML pages in a frame. A file that can't be fetched says so in words, and Share / Save only
 // ever hands the device a real file, never an error page.
 import { useEffect, useState, type ReactNode } from 'react'
+import type { AppFileLink } from '@client/appfile.ts'
+import { BLOCKED_SAVE, saveFiles } from '@client/download.ts'
+import { notice } from '@client/kernel.ts'
 import { openDialog } from '@client/overlay.tsx'
 import { localOf } from '@client/send.ts'
 import { Btn, cx, I, IB } from '@client/ui.tsx'
@@ -232,25 +235,10 @@ export async function fileForSave(source: ViewerSource): Promise<File> {
   return fileFromResponse(await fetchSource(source), source)
 }
 
+/** save or share a file from the app's viewer/link, never opening a raw file page in an installed PWA */
 async function shareOrSave(file: File): Promise<void> {
-  const nav = typeof navigator === 'undefined' ? undefined : (navigator as Navigator & { canShare?: (d: ShareData) => boolean })
-  if (nav && typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
-    try {
-      await nav.share({ files: [file], title: file.name })
-      return
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') return
-      /* the share sheet couldn't open: save it instead */
-    }
-  }
-  const url = URL.createObjectURL(file)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = file.name
-  document.body.append(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  const res = await saveFiles([file])
+  if (res === 'blocked') throw new ViewerError(BLOCKED_SAVE)
 }
 
 type ViewerState =
@@ -457,6 +445,21 @@ export function FileViewer({ source, close }: FileViewerProps) {
 /** open a file in the app's viewer modal */
 export function openFileViewer(source: ViewerSource) {
   openDialog((close) => <FileViewer source={source} close={close} />, { view: true, label: source.name })
+}
+
+/** a link to one of the app's served files: save through the share sheet/browser, or view in the in-app modal */
+export async function openOrSaveAppFile(link: AppFileLink): Promise<void> {
+  if (!link.download) {
+    openFileViewer({ name: link.name, url: link.href, headers: { 'x-shepherdr': '1' } })
+    return
+  }
+  try {
+    const file = await fileForSave({ name: link.name, url: link.href, headers: { 'x-shepherdr': '1' } })
+    const res = await saveFiles([file])
+    if (res === 'blocked') notice(BLOCKED_SAVE, { tone: 'error' })
+  } catch (err) {
+    notice(errorWords(err), { tone: 'error' })
+  }
 }
 
 /** the preview of one attachment */

@@ -8,9 +8,9 @@ import { onFrameSaid, ownFileOf, spotOf } from './client.tsx'
 const HERE = 'https://box.example.ts.net/shepherdr/?artifact=research-1a2b'
 
 function said(d: unknown) {
-  const opened: string[] = [], tabs: string[] = []
-  const r = onFrameSaid(d, HERE, (h) => opened.push(h), (h) => tabs.push(h))
-  return { r, opened, tabs }
+  const opened: string[] = [], tabs: string[] = [], files: unknown[] = []
+  const r = onFrameSaid(d, HERE, (h) => opened.push(h), (h) => tabs.push(h), (f) => files.push(f))
+  return { r, opened, tabs, ...(files.length ? { files } : {}) }
 }
 
 test("another site's link opens in a new tab; the artifact stays", () => {
@@ -31,6 +31,16 @@ test('nothing but a web address opens, and what the frame says of itself is pass
   expect(said({ shepherdr: 'answer', text: 'yes' }).r).toBeNull()
   expect(said(null).r).toBeNull()
   expect(said('page').r).toBeNull()
+})
+
+// SHEP-31: a link from an artifact to one of the app's served files opens the viewer or saves through the share sheet
+test("a link to an app file opens/saves in the app instead of a new tab", () => {
+  const download = said({ shepherdr: 'link', href: 'https://box.example.ts.net/shepherdr/api/files?space=p1&what=zip&path=docs' })
+  expect(download.opened).toEqual([])
+  expect(download.tabs).toEqual([])
+  expect(download.files).toEqual([{ href: 'https://box.example.ts.net/shepherdr/api/files?space=p1&what=zip&path=docs', name: 'docs.zip', download: true, kind: 'files' }])
+  const view = said({ shepherdr: 'link', href: 'https://box.example.ts.net/shepherdr/api/file?chat=p1&path=/tmp/report.pdf' })
+  expect(view.files).toEqual([{ href: 'https://box.example.ts.net/shepherdr/api/file?chat=p1&path=/tmp/report.pdf', name: 'report.pdf', download: false, kind: 'file' }])
 })
 
 // Mark up (SHEP-464): the page's catcher says where a tap was, as fractions of the whole page; anything else is no pin.

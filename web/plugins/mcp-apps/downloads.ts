@@ -2,6 +2,8 @@
 // base64), never a resource_link; a name from the last part of each uri, a few characters made _; a file type that
 // runs on its own refuses the whole request, with no dialog. The person says Download first (client.tsx).
 
+import { saveFiles, type SaveResult } from '@client/download.ts'
+
 export type File = { name: string; type: string; bytes: Uint8Array }
 
 const BLOCKED = new Set(['exe', 'bat', 'cmd', 'com', 'msi', 'scr', 'js', 'jse', 'vbs', 'wsf', 'jar', 'dmg', 'pkg', 'app', 'lnk', 'ps1', 'reg', 'apk'])
@@ -41,17 +43,7 @@ export function filesOf(params: any): File[] | { error: string } {
   return out
 }
 
-/** saves each file through the browser's own download */
-export function save(files: File[]) {
-  for (const f of files) {
-    const url = URL.createObjectURL(new Blob([f.bytes as BlobPart], { type: f.type }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = f.name
-    a.rel = 'noopener'
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 60_000)
-  }
+/** saves each file through the device's share sheet or browser download, never a raw page in an installed PWA */
+export function save(files: File[]): Promise<SaveResult> {
+  return saveFiles(files.map((f) => new globalThis.File([f.bytes as BlobPart], f.name, { type: f.type })))
 }
