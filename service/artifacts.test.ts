@@ -137,6 +137,21 @@ test("a page and its files are served sandboxed, each with its type, from the ve
   expect([r.status, r.headers.get("content-security-policy")]).toEqual([405, SANDBOX]);
 });
 
+test("a download link on an artifact's file is an attachment of the kept file itself (SHEP-31)", async () => {
+  let r = (await get(`${page("data.bin")}?download=1`))!;
+  expect([r.status, r.headers.get("content-disposition"), await r.text()]).toEqual([200, `attachment; filename="data.bin"; filename*=UTF-8''data.bin`, "0123456789"]);
+  // an HTML file downloaded is the source as kept, never with the app's link catcher injected
+  r = (await get(`${page("index.html")}?download=1`))!;
+  expect(r.headers.get("content-disposition")).toContain('attachment; filename="index.html"');
+  expect(await r.text()).toBe("<h1>two</h1><script src=app.js></script>");
+  // the entry link keeps download=1 through its redirect to the keyed page address
+  r = (await get("/api/artifacts/plan-1a2b/page/data.bin?download=1"))!;
+  expect(r.status).toBe(302);
+  expect(r.headers.get("location")).toEndWith("/page/data.bin?download=1");
+  r = (await get(page("data.bin")))!;
+  expect(r.headers.get("content-disposition")).toBeNull();
+});
+
 test("nothing outside the page's folder, no dot files, no other artifact's key", async () => {
   for (const rest of ["../v1/index.html", "%2e%2e/%2e%2e/%2e%2e/srv-shop.json", "..%2f..%2f..%2fsrv-shop.json", "img/../../v1/index.html", "img%2f..%2f..%2fx", ".thumb.png", ".old/recipe.json",
     "sub/.hidden", "out.json", "nope.css", "sub", "a//b", "%00", "%zz", "img\\..\\x"]) {

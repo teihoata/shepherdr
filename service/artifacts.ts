@@ -280,10 +280,13 @@ export async function artifactRoute(req: Request, url: URL): Promise<Response | 
     if (!sameKey(key, pageKey(id, machine))) return none("no such page");
     const parts = pageParts(rest === "" || rest.endsWith("/") ? rest + "index.html" : rest);
     if (!parts) return none("no such file");
+    const download = url.searchParams.get("download") === "1";
+    const name = parts[parts.length - 1] ?? "file";
+    const attachment: Record<string, string> = download ? { "content-disposition": `attachment; filename="${name.replace(/[\x00-\x1f\x7f"\\]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}` } : {};
     // a page's own requests come from its sandbox (no origin): its scripts may read its own files
-    const r = await arts.file(id, Number(n), parts, machine, range, { ...sandboxed, "access-control-allow-origin": "*" });
-    // a page (whole, never a part of one): with its link catcher first
-    if (!/^text\/html/.test(r.headers.get("content-type") ?? "") || (r.status !== 200 && r.status !== 206)) return r;
+    const r = await arts.file(id, Number(n), parts, machine, range, { ...sandboxed, "access-control-allow-origin": "*", ...attachment });
+    // a page (whole, never a part of one): with its link catcher first; a download is the file exactly as kept
+    if (download || !/^text\/html/.test(r.headers.get("content-type") ?? "") || (r.status !== 200 && r.status !== 206)) return r;
     const headers = new Headers(r.headers);
     for (const h of ["content-length", "content-range", "accept-ranges"]) headers.delete(h);
     const whole = r.status === 206 ? await arts.file(id, Number(n), parts, machine, null, {}) : r;
@@ -302,7 +305,7 @@ export async function artifactRoute(req: Request, url: URL): Promise<Response | 
     if (rest && !pageParts(rest.endsWith("/") ? rest + "index.html" : rest)) return none("no such file");
     // relative, so it holds under whatever prefix the app is served at (/shepherdr)
     const up = "../".repeat(entry[2] === undefined ? 0 : rest.split("/").length);
-    const to = `${up}v/${v}/${on ? `on/${on}/` : ""}k/${pageKey(id, on)}/page/${rest}`;
+    const to = `${up}v/${v}/${on ? `on/${on}/` : ""}k/${pageKey(id, on)}/page/${rest}${url.searchParams.get("download") === "1" ? "?download=1" : ""}`;
     return new Response(null, { status: 302, headers: { location: to, "cache-control": "no-store", ...sandboxed } });
   }
 

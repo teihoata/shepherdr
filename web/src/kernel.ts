@@ -11,6 +11,7 @@ import { apply, chatApply } from '@shared/patch.ts'
 import type { IconName } from './icons.ts'
 import { screenRoute } from '@shared/screen-route.ts'
 import { catchLink } from './applink.ts'
+import { followAppFile } from './appfile.ts'
 import { heartbeatDue, OPEN_WITHIN, PONG_LATE, PONG_WITHIN, retryIn, SAY_LOST_AFTER } from './link.ts'
 import { expire, loadOutbox, prune, saveOutbox, settle, type Outgoing } from './outbox.ts'
 import { setupGuarded } from './guard.tsx'
@@ -572,7 +573,13 @@ export function openLink(href: string, step = false) {
 // a tap on a link to this same app opens it here, never reloading the page; another site's goes to a new tab
 if (typeof document !== 'undefined')
   document.addEventListener('click', (e) =>
-    catchLink(e, location.href, (u) => openLink(u.href, true), (href) => void window.open(href, '_blank', 'noopener,noreferrer')),
+    catchLink(
+      e,
+      location.href,
+      (u) => openLink(u.href, true),
+      (href) => void window.open(href, '_blank', 'noopener,noreferrer'),
+      (f) => void followAppFile(f),
+    ),
   )
 
 /* ---------- the link to the server ---------- */

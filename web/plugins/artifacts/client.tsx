@@ -10,6 +10,8 @@ import { confirm, openDialog, openMenu } from '@client/overlay.tsx'
 import { Btn, cx, Empty, Hd, I, IB, Row } from '@client/ui.tsx'
 import { copyText } from '@client/copy.ts'
 import { appLink } from '@client/applink.ts'
+import { appFileLink, followAppFile, type AppFileLink } from '@client/appfile.ts'
+import { isStandalone } from '@client/download.ts'
 import { useDark } from '@client/prefs.ts'
 import type { Artifact, Chat, Message } from '@shared/types.ts'
 import { agoShort, artifactsIn, isEverything, spaceLabel } from '@shared/view.ts'
@@ -139,7 +141,8 @@ function menu(anchor: Element, a: Artifact, v: number) {
   openMenu(
     anchor,
     [
-      { icon: 'ext', label: 'Open in a new tab', run: () => void window.open(pageUrl(a, v), '_blank', 'noopener') },
+      // an installed app has no tabs to come back from: Expand shows the whole page in the app instead
+      ...(isStandalone() ? [] : [{ icon: 'ext' as const, label: 'Open in a new tab', run: () => void window.open(pageUrl(a, v), '_blank', 'noopener') }]),
       // Expand gives the page the middle, like a task
       { icon: 'expand', label: getState().ui.artWide ? 'Back to the pane' : 'Expand', run: () => setUI({ artWide: !getState().ui.artWide }) },
       // a proof stays on its task until kept: Keep moves it to Artifacts
@@ -157,12 +160,16 @@ function menu(anchor: Element, a: Artifact, v: number) {
  *  whether it shows a page of the artifact. "link": another site in a new tab, this app's own (an artifact, a task, a
  *  space) in place; "inside": the next load is the artifact's own file (a picture or a PDF says nothing); "file": the
  *  artifact asks for one of its own files to be opened in a new tab or saved (see ownFileOf). */
-export function onFrameSaid(d: unknown, here: string, open: (href: string) => void, newTab: (href: string) => void): 'page' | 'inside' | null {
+export function onFrameSaid(d: unknown, here: string, open: (href: string) => void, newTab: (href: string) => void, file?: (link: AppFileLink) => void): 'page' | 'inside' | null {
   const m = d as { shepherdr?: unknown; href?: unknown } | null
   if (!m || typeof m !== 'object') return null
   if (m.shepherdr === 'link' && typeof m.href === 'string') {
     if (appLink(m.href, here)) open(m.href)
-    else if (/^https?:\/\//i.test(m.href)) newTab(m.href)
+    else {
+      const f = appFileLink(m.href, here)
+      if (f) file?.(f)
+      else if (/^https?:\/\//i.test(m.href)) newTab(m.href)
+    }
     return null
   }
   return m.shepherdr === 'page' || m.shepherdr === 'inside' ? m.shepherdr : null
@@ -181,18 +188,6 @@ export function ownFileOf(d: unknown, here: string, id: string, v: number): { hr
   try { last = decodeURIComponent(u.pathname.split('/').pop() || '') || 'file' } catch {}
   const name = typeof m.name === 'string' && m.name.trim() ? m.name.replace(/[\\/\0]/g, '').trim().slice(0, 200) : last
   return { href: u.href, save: m.save === true, name }
-}
-
-/** Save one of an artifact's own files from the app (not the sandboxed frame) so the browser keeps it with its name. */
-function saveOwnFile(href: string, name: string) {
-  const a = document.createElement('a')
-  a.href = href
-  a.download = name || 'file'
-  a.rel = 'noopener'
-  a.style.display = 'none'
-  document.body.append(a)
-  a.click()
-  a.remove()
 }
 
 /** what the page says about a tap while marking up (its link catcher): where on the whole page, as fractions */
@@ -231,14 +226,17 @@ function Page({ a, v, markup, setPin }: { a: Artifact; v: number; markup: boolea
     const on = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return
       const d = e.data as { shepherdr?: string; text?: unknown } | null
-      const what = onFrameSaid(d, location.href, (href) => openLink(href, true), (href) => void window.open(href, '_blank', 'noopener,noreferrer'))
+      const what = onFrameSaid(
+        d,
+        location.href,
+        (href) => openLink(href, true),
+        (href) => void window.open(href, '_blank', 'noopener,noreferrer'),
+        (link) => void followAppFile(link),
+      )
       if (what === 'page') { said.current = Date.now(); setLost(false); tell() }
       else if (what === 'inside') inside.current = true
       const own = ownFileOf(d, location.href, a.id, v)
-      if (own) {
-        if (own.save) saveOwnFile(own.href, own.name)
-        else window.open(own.href, '_blank', 'noopener,noreferrer')
-      }
+      if (own) void followAppFile({ href: own.href, name: own.name, download: own.save, kind: 'artifact' })
       const spot = marking.current ? spotOf(d) : null
       if (spot) setPin(spot)
       if (d?.shepherdr !== 'answer' || typeof d.text !== 'string' || !d.text.trim()) return

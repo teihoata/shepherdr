@@ -8,6 +8,7 @@
 // Skip and Take over. A Needs your hands push opens its Screen full screen, already driving.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { PaneFrame } from '@client/App.tsx'
+import { BLOCKED_SAVE, isStandalone, saveFiles } from '@client/download.ts'
 import { act as call, definePlugin, getState, notice, openSettings, openTask, setUI, togglePane, tryAct, useSnap, useUI, type ScreenAt, type Thread } from '@client/kernel.ts'
 import { secretDialog } from '@client/settings.tsx'
 import { openMenu } from '@client/overlay.tsx'
@@ -580,11 +581,11 @@ function ScreenPane() {
     const data = src === 'd' ? desk.current?.shot() : document.querySelector<HTMLCanvasElement>('.pane .scr canvas')?.toDataURL('image/png')
     if (!data) return notice('There is no picture to save yet.')
     if (kind === 'task') return void act(k, 'shot', { src, data }).then((ok) => ok && notice('Saved to the task'))
-    const a = document.createElement('a')
-    a.href = data
-    a.download = 'screen.png'
-    a.click()
-    notice('Saved')
+    const blob = await fetch(data).then((r) => r.blob()).catch(() => null)
+    if (!blob) return notice("That picture couldn't be saved.", { tone: 'error' })
+    const res = await saveFiles([new File([blob], 'screen.png', { type: 'image/png' })])
+    if (res === 'blocked') notice(BLOCKED_SAVE, { tone: 'error' })
+    else if (res !== 'cancelled') notice('Saved')
   }
   // kept secrets this screen may type: Everywhere's and its own space's, names only (the page never gets a value)
   const secretNames = [...new Set((snap.config?.secrets ?? []).filter((s) => s.scope === 'all' || (!!place && s.scope === place)).map((s) => s.name))].sort()
@@ -602,7 +603,8 @@ function ScreenPane() {
   const menu = (anchor: Element) =>
     openMenu(anchor, [
       { icon: 'expand', label: 'Full screen', run: enterFull },
-      { icon: 'ext', label: 'Open in a new tab', run: () => void window.open(`?pane=screen&screen=${encodeURIComponent(k)}`, '_blank', 'noopener') },
+      // an installed app has no tabs to come back from: Full screen shows it in the app instead
+      ...(isStandalone() ? [] : [{ icon: 'ext' as const, label: 'Open in a new tab', run: () => void window.open(`?pane=screen&screen=${encodeURIComponent(k)}`, '_blank', 'noopener') }]),
       { icon: 'copy', label: 'Paste from your clipboard', run: () => void navigator.clipboard?.readText().then((text) => { if (!drive) return notice('Take over to paste'); if (src === 'd') desk.current?.paste(text); else send({ type: 'text', text }); notice('Pasted') }).catch(() => notice('This browser did not let Shepherdr read your clipboard.')) },
       // a site that refuses an automated browser: the same address in a normal browser on that agent's desktop
       ...(src === 'b' ? [{ icon: 'screen' as const, label: 'Open on the desktop instead', run: () => void act(k, 'desktop', { url: state?.url ?? sc.b?.url ?? '' }).then((ok) => ok && setScr({ src: 'd' })) }] : []),

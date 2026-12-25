@@ -5,6 +5,7 @@
 // folder (service/files.ts).
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { PaneFrame } from '@client/App.tsx'
+import { BLOCKED_SAVE, saveFiles } from '@client/download.ts'
 import { definePlugin, dismissNotice, notice, setUI, togglePane, useSnap, useUI } from '@client/kernel.ts'
 import { confirm, openMenu } from '@client/overlay.tsx'
 import { cx, Empty, Hd, I, IB } from '@client/ui.tsx'
@@ -69,15 +70,12 @@ async function download(space: string, path: string, dir: boolean) {
     const e = r ? ((await r.json().catch(() => null)) as { error?: string } | null)?.error : null
     return void notice(e ?? "That couldn't be downloaded.", { tone: 'error' })
   }
-  const url = URL.createObjectURL(await r.blob())
+  const blob = await r.blob().catch(() => null)
   dismissNotice(spin)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = name
-  document.body.append(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  if (!blob) return void notice("That couldn't be downloaded.", { tone: 'error' })
+  const file = new File([blob], name, { type: blob.type || (dir ? 'application/zip' : 'application/octet-stream') })
+  const res = await saveFiles([file])
+  if (res === 'blocked') notice(BLOCKED_SAVE, { tone: 'error' })
 }
 
 async function upload(space: string, dir: string, list: File[]) {

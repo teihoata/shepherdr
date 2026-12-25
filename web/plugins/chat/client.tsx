@@ -36,7 +36,8 @@ import { openSendTo } from './sendto.tsx'
 import { ReplyPress, repliesHidden, suggestionOf, suggestionsOn } from './suggest.ts'
 import { UpdateHint, updateRows } from './update.tsx'
 import { endRows, resetRows, restartRows } from './restart.tsx'
-import { BoxThumb, openPreview, SentThumb, sourcesOf } from './thumbs.tsx'
+import { BoxThumb, openOrSaveAppFile, openPreview, SentThumb, sourcesOf } from './thumbs.tsx'
+import { setAppFileHandler } from '@client/appfile.ts'
 import { heldStep, signOf } from './typing.ts'
 import { Jobs } from './jobs.tsx'
 import { secretDialog } from '@client/settings.tsx'
@@ -555,8 +556,15 @@ function FileRow({ msg, chat, gap }: { msg: Message; chat: Chat; gap: boolean })
   const f = msg.file! as NonNullable<Message['file']> & { id?: string }
   const mine = msg.who === 'you'
   const { small, full, box } = sourcesOf(chat.key, f)
-  // a picture or video shows itself (this screen's own copy while it still goes up); a tap opens the preview
-  if (full && (isImage(f.name) || isVideo(f.name)))
+  // a picture or video shows itself (this screen's own copy while it still goes up); a tap on a picture opens the
+  // preview, and a video plays in place without an anchor that could navigate an installed app onto the raw file
+  if (full && (isImage(f.name) || isVideo(f.name))) {
+    if (isVideo(f.name))
+      return (
+        <div className={cx('pic', mine && 'mine', gap && 'gap')} aria-label={f.alt || f.name} data-msg={msg.id}>
+          <video src={full} controls playsInline preload="metadata" />
+        </div>
+      )
     return (
       <a
         className={cx('pic', mine && 'mine', gap && 'gap')}
@@ -566,14 +574,15 @@ function FileRow({ msg, chat, gap }: { msg: Message; chat: Chat; gap: boolean })
         aria-label={f.alt || f.name}
         data-msg={msg.id}
         onClick={(e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0 || isVideo(f.name)) return
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
           e.preventDefault()
           openPreview(chat.key, f)
         }}
       >
-        {isVideo(f.name) ? <video src={full} controls playsInline preload="metadata" /> : <img src={small} alt={f.alt || f.name} loading="lazy" style={box} />}
+        <img src={small} alt={f.alt || f.name} loading="lazy" style={box} />
       </a>
     )
+  }
   return (
     <div className={cx('athr', mine && 'mine')} data-msg={msg.id}>
       <SentThumb chat={chat.key} f={f} />
@@ -1427,6 +1436,8 @@ export default definePlugin({
       { id: 'chat.end', title: 'Go to the newest message', area: 'Chat', icon: 'toend', keys: ['End'], words: 'jump bottom latest scroll down end', when: () => isOffEnd(focusChat()), run: () => void toEnd(focusChat()) },
       { id: 'chat.model', title: 'Change model, effort or speed', area: 'Chat', icon: 'agent', keys: ['Mod+Shift+M'], words: 'agent picker claude codex agy antigravity opencode fast ultra-fast tier', when: () => !!boxPart('button.agent'), run: () => boxPart('button.agent')?.click() },
     )
+    // links to the app's own served files open its viewer or save through the share sheet, never a raw file page
+    setAppFileHandler((link) => openOrSaveAppFile(link))
     // Share into Shepherdr (SHEP-345): a share lands in the chat open last
     watchLastChat()
     void landLaunchShare()

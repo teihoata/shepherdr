@@ -4,6 +4,7 @@
 // Nothing here talks to anything but the person's own Shepherdr service.
 import { useEffect, useState } from 'react'
 import { PROMISE } from '../../../core/analytics.js'
+import { BLOCKED_SAVE, saveFiles } from '@client/download.ts'
 import { act, definePlugin, getState, notice, openSettings, subscribe, tryAct } from '@client/kernel.ts'
 import { confirm, openDialog } from '@client/overlay.tsx'
 import { Btn, IB, Seg, Tgl } from '@client/ui.tsx'
@@ -111,14 +112,9 @@ async function exportAll() {
     const r = await act<{ ok?: boolean; error?: string }>({ type: 'analytics', do: 'export' })
     if (r.ok === false) return notice(r.error || 'It could not be exported.', { tone: 'error' })
     const { ok: _ok, ...rest } = r
-    const url = URL.createObjectURL(new Blob([JSON.stringify(rest, null, 2)], { type: 'application/json' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `shepherdr-personal-analytics-${new Date().toISOString().slice(0, 10)}.json`
-    document.body.append(a)
-    a.click()
-    a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 10_000)
+    const file = new File([JSON.stringify(rest, null, 2)], `shepherdr-personal-analytics-${new Date().toISOString().slice(0, 10)}.json`, { type: 'application/json' })
+    const res = await saveFiles([file])
+    if (res === 'blocked') notice(BLOCKED_SAVE, { tone: 'error' })
   } catch (e) {
     notice(String((e as Error).message || e), { tone: 'error' })
   }
