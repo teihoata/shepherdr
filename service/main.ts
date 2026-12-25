@@ -35,7 +35,7 @@ import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, sc
 import { ensureShell, type ShellAt } from "./shells.ts";
 import { Chats } from "./chats.ts";
 import { act, findMachines, hc as hcRun } from "./actions.ts";
-import { UsageLogs } from "./usage.ts";
+import { ProviderQuotas, UsageLogs } from "./usage.ts";
 import { analyticsAction, howOf, noteVersion, record as note } from "./analytics.ts";
 import { AgentWatch } from "./watch.ts";
 import { Compat, activity, newsKey, placeKey } from "./compat.ts";
@@ -152,6 +152,7 @@ const live = new Live(hub, store, () => me, VERSION, ownLink);
 live.web = webBuild(WEB);
 const compat = new Compat();
 const usage = new UsageLogs();
+const quotas = new ProviderQuotas();
 const model = new Model(hub, live);
 live.chats = new Chats(hub);
 live.compat = compat;
@@ -1225,9 +1226,13 @@ const server = Bun.serve<{ who: string }>({
       return json({ error: "Ask for ls, read, file, zip, put or mv." }, 400);
     }
     if (path === "/api/usage" && req.method === "GET") {
-      // tokens counted from Claude Code's own session logs on this machine (service/usage.ts), never the plan's limits
-      try { return json({ host: host.me?.name ?? null, ...(await usage.read(compat.namedSpaces(), url.searchParams.get("refresh") === "1")) }); }
-      catch (err) { return json({ error: (err as Error).message }, 500); }
+      // tokens counted from Claude Code's own session logs on this machine (service/usage.ts), plus live provider quota
+      // read server-side from the accounts signed in here; credentials never reach the response
+      try {
+        const refresh = url.searchParams.get("refresh") === "1";
+        const [u, q] = await Promise.all([usage.read(compat.namedSpaces(), refresh), quotas.read(refresh)]);
+        return json({ host: host.me?.name ?? null, ...u, quotas: q });
+      } catch (err) { return json({ error: (err as Error).message }, 500); }
     }
     if (path === "/api/activity") {
       const addr = compat.addrOf(url.searchParams.get("chat") ?? "");
