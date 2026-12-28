@@ -36,7 +36,7 @@ import { openSendTo } from './sendto.tsx'
 import { ReplyPress, repliesHidden, suggestionOf, suggestionsOn } from './suggest.ts'
 import { UpdateHint, updateRows } from './update.tsx'
 import { endRows, resetRows, restartRows } from './restart.tsx'
-import { BoxThumb, openOrSaveAppFile, openPreview, SentThumb, sourcesOf } from './thumbs.tsx'
+import { BoxThumb, openOrSaveAppFile, openPreview, SentThumb, sourcesOf, posterOf } from './thumbs.tsx'
 import { setAppFileHandler } from '@client/appfile.ts'
 import { heldStep, signOf } from './typing.ts'
 import { Jobs } from './jobs.tsx'
@@ -47,6 +47,7 @@ import { cardsAfter, cardsNow, stillLoading, TRIES, wantsEarlier } from './hold.
 import { onPageReturn } from '@client/viewport.ts'
 import { keepAtEnd, rowEdges } from './stick.ts'
 import { OFF_PX, asksBelow, isOffEnd, newSince, onAsk, onEnd, questionsBelow, setOffEnd, toAsk, toEnd, useOffEnd } from './newest.ts'
+import { enterSends, useEnterAddsLine } from '@client/enter.ts'
 import { editedDraft, heldOf, isHeld, ownAsk } from './queued.ts'
 import { commandMode, commandOf, commandWord, type CommandState } from './command.ts'
 import { toggleSpaceTerm, toggleTaskTerm } from '@plugins/terminal/menu.ts'
@@ -557,14 +558,15 @@ function FileRow({ msg, chat, gap }: { msg: Message; chat: Chat; gap: boolean })
   const mine = msg.who === 'you'
   const { small, full, box } = sourcesOf(chat.key, f)
   // a picture or video shows itself (this screen's own copy while it still goes up); a tap on a picture opens the
-  // preview, and a video plays in place without an anchor that could navigate an installed app onto the raw file
-  if (full && (isImage(f.name) || isVideo(f.name))) {
-    if (isVideo(f.name))
-      return (
-        <div className={cx('pic', mine && 'mine', gap && 'gap')} aria-label={f.alt || f.name} data-msg={msg.id}>
-          <video src={full} controls playsInline preload="metadata" />
-        </div>
-      )
+  // preview, and a video plays in place, never inside a link (#1829: a tap on it left the app for a page that never loaded)
+  if (full && isVideo(f.name))
+    return (
+      <div className={cx('pic', mine && 'mine', gap && 'gap')} data-msg={msg.id}>
+        <video src={full} poster={posterOf(full)} controls playsInline preload="metadata" aria-label={f.alt || f.name} />
+      </div>
+    )
+  // a picture shows itself (this screen's own copy while it still goes up); a tap opens the preview
+  if (full && isImage(f.name))
     return (
       <a
         className={cx('pic', mine && 'mine', gap && 'gap')}
@@ -582,7 +584,6 @@ function FileRow({ msg, chat, gap }: { msg: Message; chat: Chat; gap: boolean })
         <img src={small} alt={f.alt || f.name} loading="lazy" style={box} />
       </a>
     )
-  }
   return (
     <div className={cx('athr', mine && 'mine')} data-msg={msg.id}>
       <SentThumb chat={chat.key} f={f} />
@@ -719,6 +720,16 @@ function Messages({ thread }: { thread: Thread }) {
       }
     }
     sc.addEventListener('scroll', on, { passive: true })
+    // the list's least height as a length (ds.css .msgs): as a percentage, every key laid out the whole chat again
+    const fill = () => {
+      const c = getComputedStyle(sc)
+      box.style.setProperty('--fill', `${Math.max(0, sc.clientHeight - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom))}px`)
+    }
+    const filling = new ResizeObserver(fill)
+    if (box.parentElement === sc) {
+      fill()
+      filling.observe(sc)
+    }
     const stopKeeping = keepAtEnd(sc, box, () => stuck.current, () => { edge.current = sc.scrollHeight - sc.clientHeight })
     const stopReturning = onPageReturn(reopen)
     const off = onEnd(thread.chat, reopen)
@@ -728,6 +739,7 @@ function Messages({ thread }: { thread: Thread }) {
     })
     return () => {
       sc.removeEventListener('scroll', on)
+      filling.disconnect()
       stopKeeping()
       stopReturning()
       offAsk()
@@ -1119,6 +1131,13 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   const sentRef = useRef<Sent | null>(null)
   const composing = useRef(false)
   const shared = useLanded() === key
+  // The box keeps its own text while you type; the draft is written into it only where the two differ (a chat's draft,
+  // cleared by Send, dictated words). React writing every key back restyled the whole page each time (#1772).
+  const start = useRef(text)
+  useLayoutEffect(() => {
+    if (ref.current && ref.current.value !== text) ref.current.value = text
+  }, [text, key])
+  const adds = useEnterAddsLine()
   useGrow(ref, text)
   // #1550: on a desktop, a chat switched to takes the keyboard, its draft kept, unless you're typing somewhere else (a
   // dialog, another box); never on a phone or tablet, where it would bring up the keyboard
@@ -1314,13 +1333,14 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
           data-box={key}
           aria-label={hint}
           placeholder={hint}
-          enterKeyHint="send"
+          enterKeyHint={adds ? 'enter' : 'send'}
           autoComplete="off"
-          value={text}
+          defaultValue={start.current}
           onChange={(e) => {
             const echo = isEcho(sentRef.current, text, e.target.value, Date.now())
             sentRef.current = null
-            if (!echo) setText(e.target.value)
+            if (echo) e.target.value = text
+            else setText(e.target.value)
           }}
           onCompositionStart={() => (composing.current = true)}
           onCompositionEnd={() => (composing.current = false)}
@@ -1342,8 +1362,8 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
             if (ment.onKey(e)) return
             // the / list the same way
             if (slash.onKey(e)) return
-            // Enter sends and Shift+Enter makes a new line, the same on phone and desktop
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+            // Enter sends and Shift+Enter makes a new line; a phone can have its Enter make one too (enter.ts)
+            if (enterSends({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode }, adds, getState().ui.keyboard)) {
               e.preventDefault()
               go(e.ctrlKey || e.metaKey)
             }
