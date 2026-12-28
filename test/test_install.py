@@ -135,7 +135,7 @@ class Install(unittest.TestCase):
         out = run("install", "--root", self.root, "--yes").stdout
         self.assertRegex(out, r"files: \d+ new\n")
         rec = json.load(open(self.p(RECORD)))
-        self.assertEqual(rec["version"], "3.2.33")
+        self.assertEqual(rec["version"], "3.2.34")
         self.assertFalse(os.path.exists(self.p(OLD_RECORD)), "no record in the Herdr app any more")
         self.assertTrue(os.path.isfile(self.p(SHARE, "mods/tasks/bin/shepherdr-task")))
         self.assertEqual(os.path.realpath(self.p(".local/bin/shepherdr-task")), os.path.realpath(self.p(SHARE, "mods/tasks/bin/shepherdr-task")))
@@ -1257,7 +1257,7 @@ class SwitchFromTheWindow(unittest.TestCase):
         # the task finished: the same update switches
         self.set_tasks("done")
         out = run("update", "--root", self.root, "--yes", "--source", ROOT).stdout
-        self.assertIn("Shepherdr 3.2.33 update", out)
+        self.assertIn("Shepherdr 3.2.34 update", out)
         self.assertIn("switching from Shepherdr 3.1.46 (the Herdr-window install)", out)
         self.assertIn("removed what 3.1 put in the Herdr app: 28 mods, 1 artifact mod (kept in the backup)", out)
         self.assertIn("3 files you changed are in the backup", out)
@@ -1306,7 +1306,7 @@ class SwitchFromTheWindow(unittest.TestCase):
         self.assertNotIn("3.1.46", open(self.p(SHARE, "bin/shepherdr")).read()[:200])
         # (e) the new record is written, the old one gone; nothing of the window is in it
         rec = json.load(open(self.p(RECORD)))
-        self.assertEqual(rec["version"], "3.2.33")
+        self.assertEqual(rec["version"], "3.2.34")
         self.assertFalse(os.path.exists(self.p(OLD_RECORD)))
         self.assertFalse([f for f in rec["files"] if f.startswith(APP) and "/mods/open-shepherdr/" not in f])
         self.assertNotIn("mods", rec)
@@ -1338,7 +1338,7 @@ class SwitchFromTheWindow(unittest.TestCase):
     def test_force_switches_while_tasks_work(self):
         out = run("install", "--root", self.root, "--yes", "--source", ROOT, "--force").stdout
         self.assertIn("switched while these tasks were working (--force): SHOP-3 Fix the cart", out)
-        self.assertEqual(json.load(open(self.p(RECORD)))["version"], "3.2.33")
+        self.assertEqual(json.load(open(self.p(RECORD)))["version"], "3.2.34")
         self.assertFalse(os.path.exists(self.p(APP, "mods/tasks/live.js")), "3.1's code is gone")
         assert_notices(self, self.root, ["tasks"])
 
@@ -1419,7 +1419,7 @@ class SwitchFromTheWindow(unittest.TestCase):
             for gone in ("lib", "mods/coordinator", "mods/artifacts/recipe-view.js"):
                 self.assertFalse(os.path.exists(P(SHARE, gone)), gone)
             rec = json.load(open(P(RECORD)))
-            self.assertEqual(rec["version"], "3.2.33")
+            self.assertEqual(rec["version"], "3.2.34")
             self.assertNotIn("web", rec)
             self.assertNotIn("backups", rec)
             self.assertFalse(os.path.exists(P(APP, "mods")), "no Herdr app here: no button")
@@ -1550,7 +1550,7 @@ class WindowNotices(unittest.TestCase):
 
 
 class AgentBrowser(unittest.TestCase):
-    """shepherdr-browser finds a usable agent-browser (0.41.1 up to 0.41.x) or installs Shepherdr's own (SHEP-156): the
+    """shepherdr-browser finds a usable agent-browser (0.45.1 up to 0.45.x) or installs Shepherdr's own (SHEP-156): the
     release's binary, checked against the pin's checksum, from a local folder standing in for GitHub."""
 
     def setUp(self):
@@ -1564,7 +1564,7 @@ class AgentBrowser(unittest.TestCase):
                 f.write(FAKE_RELEASE)
         import hashlib
         self.sha = hashlib.sha256(FAKE_RELEASE.encode()).hexdigest()
-        self.mine = os.path.join(self.home, ".local/share/shepherdr/agent-browser/0.41.1/agent-browser")
+        self.mine = os.path.join(self.home, ".local/share/shepherdr/agent-browser/0.45.1/agent-browser")
         self.hb = os.path.join(ROOT, "bin", "shepherdr-browser")
 
     def tearDown(self):
@@ -1576,7 +1576,7 @@ class AgentBrowser(unittest.TestCase):
         os.makedirs(d, exist_ok=True)
         if version:
             with open(os.path.join(d, "agent-browser"), "w") as f:
-                f.write(fake_ab.script('echo "path $all"').replace("agent-browser 0.41.1", f"agent-browser {version}"))
+                f.write(fake_ab.script('echo "path $all"').replace("agent-browser 0.45.1", f"agent-browser {version}"))
             os.chmod(os.path.join(d, "agent-browser"), 0o755)
         return d
 
@@ -1591,12 +1591,12 @@ class AgentBrowser(unittest.TestCase):
     def test_missing_installs_its_own_on_first_use(self):
         p = self.hbr("--task", "a#1", "open", "x")
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("installing agent-browser 0.41.1", p.stderr)
+        self.assertIn("installing agent-browser 0.45.1", p.stderr)
         self.assertIn("mine --session shepherdr-a-1", p.stdout)
         self.assertTrue(os.access(self.mine, os.X_OK))
         self.assertTrue(os.path.exists(os.path.join(self.home, "chrome")), "Chrome: agent-browser install ran")
         st = self.status()
-        self.assertEqual((st["ok"], st["from"], st["version"]), (True, "shepherdr", "0.41.1"))
+        self.assertEqual((st["ok"], st["from"], st["version"]), (True, "shepherdr", "0.45.1"))
         # next time: no install
         p = self.hbr("--task", "a#1", "snapshot")
         self.assertNotIn("installing", p.stderr)
@@ -1612,7 +1612,7 @@ class AgentBrowser(unittest.TestCase):
             self.assertNotIn("installing", p.stderr)
             self.assertFalse(os.path.exists(self.mine), args)
         # with a usable one, agent-browser's own help follows
-        p = self.hbr("--help", path=self.on_path("0.41.1"))
+        p = self.hbr("--help", path=self.on_path("0.45.1"))
         self.assertIn("path --help", p.stdout)
 
     def test_a_slow_download_says_how_far_it_got(self):
@@ -1625,7 +1625,7 @@ class AgentBrowser(unittest.TestCase):
         os.chmod(os.path.join(slow, "curl"), 0o755)
         p = self.hbr("--install", path=slow, SHEPHERDR_BROWSER_PROGRESS_EVERY="1")
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("downloading agent-browser 0.41.1: 2.0 MB after", p.stderr)
+        self.assertIn("downloading agent-browser 0.45.1: 2.0 MB after", p.stderr)
         self.assertIn("is ready", p.stdout)
 
     def test_herdrs_own_views_never_install(self):
@@ -1647,10 +1647,10 @@ class AgentBrowser(unittest.TestCase):
         self.assertEqual(self.status(path=old)["from"], "shepherdr")
 
     def test_compatible_newer_is_used_as_it_is(self):
-        for v, ok in (("0.41.1", True), ("0.41.2", True), ("0.41.12", True), ("0.41.3-beta.1", True), ("0.41.0", False),
-                      ("0.42.0", False), ("1.41.1", False), ("0.4.1", False), ("0.41", False)):
+        for v, ok in (("0.45.1", True), ("0.45.2", True), ("0.45.12", True), ("0.45.3-beta.1", True), ("0.45.0", False),
+                      ("0.46.0", False), ("1.45.1", False), ("0.4.1", False), ("0.45", False)):
             self.assertEqual(self.status(path=self.on_path(v))["ok"], ok, v)
-        newer = self.on_path("0.41.2")
+        newer = self.on_path("0.45.2")
         p = self.hbr("--task", "a#1", "open", "x", path=newer)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("path --session shepherdr-a-1", p.stdout)
@@ -1709,14 +1709,14 @@ class AgentBrowser(unittest.TestCase):
                                             stdin=subprocess.DEVNULL, env={**env, **e})
         p = sh("install", "--root", root, "--yes", "--no-build")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        mine = os.path.join(root, ".local/share/shepherdr/agent-browser/0.41.1/agent-browser")
+        mine = os.path.join(root, ".local/share/shepherdr/agent-browser/0.45.1/agent-browser")
         self.assertFalse(os.path.exists(mine), "a scratch root downloads nothing unless asked")
         self.assertIn("the task browser: agent-browser isn't installed here. Fix it: ", sh("doctor", "--root", root).stdout)
         p = sh("update", "--root", root, "--yes", "--no-build", SHEPHERDR_AGENT_BROWSER="1")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertIn("agent-browser 0.41.1 is ready", p.stdout)
+        self.assertIn("agent-browser 0.45.1 is ready", p.stdout)
         self.assertTrue(os.path.exists(mine))
-        self.assertIn("agent-browser 0.41.1 for the task browser (Shepherdr's own copy)", sh("doctor", "--root", root).stdout)
+        self.assertIn("agent-browser 0.45.1 for the task browser (Shepherdr's own copy)", sh("doctor", "--root", root).stdout)
         self.assertEqual(sh("uninstall", "--root", root).returncode, 0)
         self.assertFalse(os.path.exists(os.path.dirname(mine)), "uninstall takes Shepherdr's agent-browser away")
 
