@@ -1,7 +1,7 @@
 // The chat: an agent's messages (formatted text, code, tables, pictures), one quiet line while it works saying what
 // it is doing, one small folded row per turn ("Ran 4 commands · edited 2 files"), cards where it needs you, and the
 // message box. The same parts draw a space's chat and a task's thread.
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { copyText } from '@client/copy.ts'
 import { dictatedInto, TEXT_IN_CALL, useDictating } from '@client/dictate.tsx'
 import { attr } from '@client/attr.ts'
@@ -1127,6 +1127,7 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   const reply = useUI((u) => u.reply[key])
   const phone = useUI((u) => u.phone)
   const ref = useRef<HTMLTextAreaElement>(null)
+  const boxId = useId()
   // #1538: what Send just sent, so the keyboard writing it back into the empty box is dropped
   const sentRef = useRef<Sent | null>(null)
   const composing = useRef(false)
@@ -1323,13 +1324,18 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
       {ment.list}
       {slash.list}
       <div className="crow">
+        {/* iPhone Safari offers "AutoFill Contact" over a box whatever autocomplete says: it guesses from the field's
+            label (without one, from the words around it, so a "name" or "address" in the chat) and leaves a field named
+            "search" alone. aria-label still names the box for a screen reader. */}
+        <label className="vh" htmlFor={boxId}>Chat</label>
         <textarea
           {...ment.box}
           {...(slash.list ? slash.box : {})}
           ref={ref}
           className={cx('cin', mode && 'mono')}
           rows={1}
-          name="message"
+          id={boxId}
+          name="search"
           data-box={key}
           aria-label={hint}
           placeholder={hint}

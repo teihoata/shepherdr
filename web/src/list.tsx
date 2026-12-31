@@ -2,7 +2,7 @@
 // groups that fold, spaces with a "needs you" count, and at the foot Feedback and Settings. Left on a desktop, behind
 // the menu button on a phone. With it, a space's menu and the small dialogs it opens (New space, New group, Rename,
 // Archive, Remove, Feedback).
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Snapshot } from '@shared/types.ts'
 import { everything, folderOf, groupOf, isEverything, isHomeSpace, isTilde, listOf, machineLabel, needsCount, placeDown, placeOf, spaceLabel, tasksIn, tstate, unreachable, type ListMachine, type Space } from '@shared/view.ts'
@@ -292,6 +292,7 @@ export function feedbackDialog() {
   openForm(
     function Form({ close }) {
       const [text, setText] = useState('')
+      const boxId = useId()
       const send = async () => {
         const t = text.trim()
         const snap = getState().snap
@@ -304,7 +305,9 @@ export function feedbackDialog() {
         <>
           <h2>Feedback</h2>
           <div className="cbox">
-            <textarea className="cin fb" name="fb" rows={4} aria-label="Your feedback" placeholder="What should be better?" value={text} onChange={(e) => setText(e.target.value)} />
+            {/* a label and the name "search": iPhone Safari then offers no "AutoFill Contact" (chat's box says why) */}
+            <label className="vh" htmlFor={boxId}>Feedback</label>
+            <textarea id={boxId} className="cin fb" name="search" rows={4} autoComplete="off" aria-label="Your feedback" placeholder="What should be better?" value={text} onChange={(e) => setText(e.target.value)} />
             <div className="cbar">
               <span className="sp" />
               <DictateButton setText={setText} />
