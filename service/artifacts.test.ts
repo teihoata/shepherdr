@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { artifactOf, artifactStore } from "./compat.ts";
 import { Artifacts, artifactAction, artifactRoute, LINKS_JS, pageKey, pageParts, plainError, PAGE_PATH, SANDBOX, withLinks } from "./artifacts.ts";
 import { runInNewContext } from "node:vm";
+import { CHUNK } from "./files.ts";
 
 // a throwaway artifacts folder: one artifact with two versions (the first has its pictures), and a file outside it
 const dir = mkdtempSync(join(tmpdir(), "shep-artifacts-"));
@@ -189,13 +190,18 @@ test("other addresses aren't an artifact's", async () => {
   for (const p of ["/api/artifacts", "/api/artifacts/plan-1a2b", "/api/artifacts/plan-1a2b/recipe", "/api/artifacts/plan-1a2b/file/x.png", "/api/file", "/"]) expect(await get(p)).toBeNull();
 });
 
+const piece = (bytes: Buffer, offset: string, length: string) => ({ code: 0, stderr: "",
+  stdout: Buffer.concat([Buffer.from(`${bytes.length} 1 1\n`), bytes.subarray(Number(offset), Number(offset) + Number(length))]).toString("base64") });
+const missing = { code: 44, stdout: "", stderr: "" };
+
 test("another machine's page is read there, inside its version's folder", async () => {
   const calls: any[] = [];
-  arts.hub = { call: async (_m: string, p: any) => { calls.push(p); return p.argv.at(-1) === "index.html" ? { code: 0, stdout: Buffer.from("<h1>there</h1>").toString("base64"), stderr: "" } : { code: 1, stdout: "", stderr: "" }; } } as any;
+  arts.hub = { call: async (_m: string, p: any) => { calls.push(p); const [, , name, offset, length] = p.argv.slice(-5);
+    return name === "index.html" ? piece(Buffer.from("<h1>there</h1>"), offset, length) : missing; } } as any;
   const r = (await get(page("", 3, "far-9f9f", "vm-2")))!;
   expect([r.status, r.headers.get("content-type"), r.headers.get("content-security-policy"), await r.text()]).toEqual([200, "text/html; charset=utf-8", SANDBOX, withLinks("<h1>there</h1>")]);
   expect(calls[0].on).toBe("vm-2");
-  expect(calls[0].argv.slice(-4)).toEqual(["file", "far-9f9f", "3", "index.html"]);
+  expect(calls[0].argv.slice(-5, -1)).toEqual(["far-9f9f", "3", "index.html", "0"]);
   expect((await get(page("nope.css", 3, "far-9f9f", "vm-2")))!.status).toBe(404);
   expect(await refused(page("../x", 3, "far-9f9f", "vm-2"))).toBe(true);
   expect(await refused(page(".old/recipe.json", 3, "far-9f9f", "vm-2"))).toBe(true);
@@ -207,14 +213,86 @@ test("another machine's version 2 picture is read there, its bytes whole; none t
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00, 0xc3, 0x28]);
   const calls: any[] = [];
   // v2 of far-9f9f has its picture there; v3 was published where no browser was
-  arts.hub = { call: async (_m: string, p: any) => { calls.push(p); const [, id, v, name] = p.argv.slice(-4);
-    return id === "far-9f9f" && v === "2" && name === ".thumb.png" ? { code: 0, stdout: png.toString("base64"), stderr: "" } : { code: 1, stdout: "", stderr: "" }; } } as any;
+  arts.hub = { call: async (_m: string, p: any) => { calls.push(p); const [id, v, name, offset, length] = p.argv.slice(-5);
+    return id === "far-9f9f" && v === "2" && name === ".thumb.png" ? piece(png, offset, length) : missing; } } as any;
   const r = (await get("/api/artifacts/far-9f9f/thumb?v=2&on=vm-2"))!;
   expect([r.status, r.headers.get("content-type")]).toEqual([200, "image/png"]);
   expect(Buffer.from(await r.arrayBuffer()).equals(png)).toBe(true);
   expect(calls[0].on).toBe("vm-2");
-  expect(calls[0].argv.slice(-4)).toEqual(["file", "far-9f9f", "2", ".thumb.png"]);
+  expect(calls[0].argv.slice(-5, -1)).toEqual(["far-9f9f", "2", ".thumb.png", "0"]);
   expect((await get("/api/artifacts/far-9f9f/thumb?v=3&on=vm-2"))!.status).toBe(404);
+  arts.hub = null;
+});
+
+// another machine for real: its command runs here (sh and python3), with a throwaway HOME. `spoil` changes an answer
+// on its way back; herdr-core cuts off any output over 8 MiB.
+const thereHome = join(dir, "there");
+const there = (rel: string) => join(thereHome, ".herdr/artifacts/files/far-9f9f/v1", rel);
+const machine = (spoil: (r: any, call: number) => any = (r) => r) => {
+  const seen = { calls: 0 };
+  arts.hub = { call: async (_m: string, p: any) => {
+    const pr = Bun.spawn(p.argv, { env: { HOME: thereHome, PATH: process.env.PATH! }, stdout: "pipe", stderr: "pipe" });
+    const [out, err] = [await new Response(pr.stdout).arrayBuffer(), await new Response(pr.stderr).arrayBuffer()];
+    const r = { code: await pr.exited, stdout: Buffer.from(out).toString("base64"), stderr: Buffer.from(err).toString("base64") };
+    return spoil(out.byteLength > 8 * 1024 * 1024 ? { ...r, stdout: r.stdout.slice(0, 11184812), truncated: true } : r, ++seen.calls);
+  } } as any;
+  return seen;
+};
+const big = Buffer.alloc(9 * 1024 * 1024 + 123);
+for (let i = 0; i < big.length; i++) big[i] = i % 251;
+mkdirSync(there(""), { recursive: true });
+writeFileSync(there("big.bin"), big);
+const far = (name = "big.bin", init: RequestInit = {}) => get(page(name, 1, "far-9f9f", "vm-2"), init);
+
+test("another machine's file over 8 MiB arrives whole, and a Range reads across that line", async () => {
+  const seen = machine();
+  const r = (await far())!;
+  expect([r.status, r.headers.get("content-length")]).toEqual([200, String(big.length)]);
+  expect(Buffer.from(await r.arrayBuffer()).equals(big)).toBe(true);
+  expect(seen.calls).toBe(Math.ceil(big.length / CHUNK));
+  const line = 8 * 1024 * 1024;
+  const part = (await far("big.bin", { headers: { range: `bytes=${line - 10}-${line + 9}` } }))!;
+  expect([part.status, part.headers.get("content-range"), part.headers.get("content-length")]).toEqual([206, `bytes ${line - 10}-${line + 9}/${big.length}`, "20"]);
+  expect(Buffer.from(await part.arrayBuffer()).equals(big.subarray(line - 10, line + 10))).toBe(true);
+  expect((await far("big.bin", { headers: { range: `bytes=${big.length}-` } }))!.status).toBe(416);
+  arts.hub = null;
+});
+
+test("a piece that is cut, failed, short or from a changed file gives an error, never a short file", async () => {
+  const stampOf = (r: any, change: (b: Buffer) => Buffer) => ({ ...r, stdout: change(Buffer.from(r.stdout, "base64")).toString("base64") });
+  const spoils: ((r: any) => any)[] = [
+    (r) => ({ ...r, truncated: true }),
+    (r) => ({ ...r, code: 1 }),
+    () => { throw new Error("machine is unreachable"); },
+    (r) => stampOf(r, (b) => b.subarray(0, b.length - 1)),
+    (r) => stampOf(r, (b) => Buffer.concat([Buffer.from("1"), b])),
+  ];
+  // the first piece, then a later one
+  for (const at of [1, 2]) for (const spoil of spoils) {
+    machine((r, call) => (call === at ? spoil(r) : r));
+    const r = (await far())!;
+    expect([r.status, r.headers.get("cache-control")]).toEqual([503, "no-store"]);
+    expect(await r.text()).toContain("Try again.");
+  }
+  writeFileSync(there("huge.bin"), "");
+  truncateSync(there("huge.bin"), 64 * 1024 * 1024 + 1);
+  machine();
+  expect((await far("huge.bin"))!.status).toBe(413);
+  arts.hub = null;
+});
+
+test("another machine's symlink out of the version's folder is refused; one inside it is read", async () => {
+  writeFileSync(join(thereHome, "key.txt"), "secret");
+  writeFileSync(there("a.txt"), "inside");
+  symlinkSync(join(thereHome, "key.txt"), there("out.txt"));
+  symlinkSync(thereHome, there("up"));
+  symlinkSync("a.txt", there("in.txt"));
+  machine();
+  for (const name of ["out.txt", "up/key.txt"]) {
+    const r = (await far(name))!;
+    expect([r.status, await r.text()]).toEqual([404, "no such file"]);
+  }
+  expect(await (await far("in.txt"))!.text()).toBe("inside");
   arts.hub = null;
 });
 
