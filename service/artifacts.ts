@@ -12,7 +12,8 @@ import { join, extname, sep } from "node:path";
 import { HOME, where } from "./paths.ts";
 import { SH } from "../core/paths.js";
 import type { Hub } from "./hub.ts";
-import { served } from "./media.ts";
+import { safeFor, served, span } from "./media.ts";
+import { CHUNK } from "./files.ts";
 import { spawn } from "./spawn.ts";
 import { withLinks } from "./artifact-links.ts";
 export { LINKS_JS, withLinks } from "./artifact-links.ts";
@@ -36,6 +37,21 @@ export function artsRead(out: string, last: string | null): { stamp: string | nu
   const body = m ? out.slice(m[0].length) : out;
   return { stamp, same: !!stamp && stamp === last && !body.trim(), body };
 }
+// A piece of a file kept on another machine: its real path (every link followed) must be inside the version's real
+// folder, checked for each piece. Prints "<size> <inode> <changed>", then the piece's bytes. Exit 44: no such file.
+const PIECE_PY = `import os, stat, sys
+base, rel, offset, length = sys.argv[1:]
+d = os.path.realpath(base)
+p = os.path.realpath(os.path.join(d, rel))
+if not p.startswith(d + os.sep) or not os.path.isfile(p): sys.exit(44)
+with os.fdopen(os.open(p, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+    s = os.fstat(f.fileno())
+    if not stat.S_ISREG(s.st_mode): sys.exit(44)
+    f.seek(int(offset))
+    sys.stdout.buffer.write(("%d %d %d\\n" % (s.st_size, s.st_ino, s.st_mtime_ns)).encode() + f.read(int(length)))
+`;
+/** the most of another machine's file held here to send it (an artifact is 50 MB in all) */
+const MAX_THERE = 64 * 1024 * 1024;
 const MACHINE = /^[\w.-]{1,64}$/;
 const ID = /^\w[\w.-]{0,119}$/;
 
@@ -167,8 +183,8 @@ export class Artifacts {
   /** A command on another machine through herdr-core; its output as bytes. */
   private async exec(machine: string, argv: string[], timeout = 30) {
     if (!this.hub) throw new Error("Not connected.");
-    const r = await this.hub.call<{ code: number; stdout: string; stderr: string }>("machine.exec", { argv, on: machine, timeout }, (timeout + 5) * 1000);
-    return { code: r.code, out: Buffer.from(r.stdout ?? "", "base64"), err: Buffer.from(r.stderr ?? "", "base64").toString("utf8") };
+    const r = await this.hub.call<{ code: number; stdout: string; stderr: string; truncated?: boolean }>("machine.exec", { argv, on: machine, timeout }, (timeout + 5) * 1000);
+    return { code: r.code, truncated: r.truncated, out: Buffer.from(r.stdout ?? "", "base64"), err: Buffer.from(r.stderr ?? "", "base64").toString("utf8") };
   }
 
   /** Every connected other machine's artifacts, each marked with its machine and its folder's name there; one out of
@@ -220,19 +236,53 @@ export class Artifacts {
     if (machine && !MACHINE.test(machine)) return none("no such machine");
     const type = TYPES[extname(parts[parts.length - 1] ?? "").toLowerCase()] ?? "application/octet-stream";
     const head = { "x-content-type-options": "nosniff", "cache-control": "private, max-age=3600", "referrer-policy": "no-referrer", ...headers };
-    if (machine) {
-      // there: the same path under its own artifacts/files, read only if it is a file inside the version's folder
-      const r = await this.exec(machine, ["sh", "-c", SH + 'd="$SHEP_ARTIFACTS/files/$1/v$2"; f="$d/$3"; [ -f "$f" ] || exit 1; '
-        + 'case "$(cd "$(dirname "$f")" && pwd -P)/" in "$(cd "$d" && pwd -P)/"*) exec cat -- "$f";; esac; exit 1', "file", id, String(v), parts.join("/")]).catch(() => null);
-      if (!r || r.code !== 0) return none("no such file");
-      return served(new Blob([r.out]), type, range, head);
-    }
+    if (machine) return this.fileThere(id, v, parts.join("/"), machine, type, range, head);
     const base = join(this.store, "files", id, `v${v}`);
     const p = join(base, ...parts);
     let real: string;
     try { real = realpathSync(p); if (!real.startsWith(realpathSync(base) + sep) || !statSync(real).isFile()) return none("no such file"); }
     catch { return none("no such file"); }
     return served(Bun.file(real), type, range, head);
+  }
+
+  /** Another machine's file, the same path under its own artifacts/files. One machine.exec carries at most 8 MiB and
+   *  cuts the rest off, so it is read in CHUNK pieces, all of them before answering: the whole file (or the whole part a
+   *  Range asks for), or a plain error. Never a cut file. */
+  private async fileThere(id: string, v: number, rel: string, machine: string, type: string, range: string | null, head: Record<string, string>): Promise<Response> {
+    const fail = (what: string, status: number) => new Response(what, { status, headers: { "cache-control": "no-store", "content-security-policy": SANDBOX } });
+    const lost = () => fail(`${machine} can't be reached now, or the file didn't come through whole. Try again.`, 503);
+    const piece = async (offset: number, length: number) => {
+      const r = await this.exec(machine, ["sh", "-c", SH + 'exec python3 -c "$1" "$SHEP_ARTIFACTS/files/$2/v$3" "$4" "$5" "$6"', "file", PIECE_PY, id, String(v), rel, String(offset), String(length)], 60).catch(() => null);
+      if (r?.code === 44) return "none" as const;
+      if (!r || r.code !== 0 || r.truncated) return null;
+      const line = r.out.indexOf(10);
+      const stamp = r.out.subarray(0, line).toString("utf8");
+      const size = Number(stamp.split(" ")[0]);
+      return line > 0 && Number.isSafeInteger(size) && size >= 0 ? { stamp, size, bytes: r.out.subarray(line + 1) } : null;
+    };
+    // a whole file's first piece comes with its size; a Range needs the size before it knows where to read
+    const first = await piece(0, range ? 0 : CHUNK);
+    if (first === "none") return fail("no such file", 404);
+    if (!first) return lost();
+    const { size, stamp } = first;
+    const s = span(range, size);
+    // served()'s headers, for a body that is already only the part asked for
+    const headers: Record<string, string> = { "content-type": type, "accept-ranges": "bytes", "cache-control": "private, max-age=3600", ...safeFor(type), ...head };
+    if (s === "bad") return new Response(null, { status: 416, headers: { ...headers, "content-range": `bytes */${size}` } });
+    const [start, end] = s ?? [0, size - 1];
+    const length = end - start + 1;
+    if (length > MAX_THERE) return fail("That file is too big to send from another machine.", 413);
+    const all = Buffer.alloc(Math.max(0, length));
+    let got = range ? 0 : first.bytes.copy(all);
+    if (!range && got !== Math.min(CHUNK, length)) return lost();
+    while (got < length) {
+      const want = Math.min(CHUNK, length - got);
+      const next = await piece(start + got, want);
+      if (next === "none" || !next || next.stamp !== stamp || next.bytes.length !== want) return lost();
+      got += next.bytes.copy(all, got);
+    }
+    headers["content-length"] = String(all.length);
+    return new Response(all, s ? { status: 206, headers: { ...headers, "content-range": `bytes ${start}-${end}/${size}` } } : { headers });
   }
 
   /** shepherdr-artifact where the artifact is kept; its --json answer, or an Error in plain words. */
@@ -290,6 +340,7 @@ export async function artifactRoute(req: Request, url: URL): Promise<Response | 
     const headers = new Headers(r.headers);
     for (const h of ["content-length", "content-range", "accept-ranges"]) headers.delete(h);
     const whole = r.status === 206 ? await arts.file(id, Number(n), parts, machine, null, {}) : r;
+    if (whole.status !== 200) return whole;
     return new Response(req.method === "HEAD" ? null : withLinks(await whole.text()), { status: 200, headers });
   }
 
